@@ -34,3 +34,35 @@ export function xmScenarios(structure: ReturnType<typeof structurePillar>) {
   }
   return {above:scenario("above"),below:scenario("below")};
 }
+
+export function xmWyckoffPhase(
+  regime: string,
+  volume: Pick<ReturnType<typeof import("./engine").volumePillar>, "relativeVolume" | "event">,
+  structure: Pick<ReturnType<typeof structurePillar>, "support" | "resistance">,
+) {
+  const low = structure.support?.price;
+  const high = structure.resistance?.price;
+  const ratio = volume.relativeVolume;
+  if (ratio === null || low == null || high == null || low >= high) {
+    return { candidate: "Undetermined", evidence: "A valid tick-volume baseline and two hourly levels are required.", confirm: null, invalidate: null };
+  }
+  const up = regime.startsWith("Uptrend");
+  const down = regime.startsWith("Downtrend");
+  const spring = volume.event?.includes("spring") === true;
+  const upthrust = volume.event?.includes("upthrust") === true;
+  const mixed = regime.startsWith("Mixed swings");
+  const bullish = (up && !upthrust) || (mixed && spring);
+  const bearish = (down && !spring) || (mixed && upthrust);
+  const relative = `The completed candle recorded ${ratio}× the previous 19-hour mean in XM tick volume.`;
+  const above = `An H1 close above ${high} with tick volume at least 1.8× the prior 19-hour mean, followed by a quieter retest that closes above ${high}.`;
+  const below = `An H1 close below ${low} with tick volume at least 1.8× the prior 19-hour mean, followed by a quieter retest that closes below ${low}.`;
+  if (!bullish && !bearish) {
+    return { candidate: "Undetermined", evidence: `${regime}. ${volume.event ?? "No qualifying spring or upthrust on the latest close"}. ${relative}`,
+      confirm: `Bullish resolution: ${above}`, invalidate: `Bearish resolution: ${below}` };
+  }
+  const candidate = up ? "Markup candidate" : down ? "Markdown candidate"
+    : spring ? "Accumulation candidate · possible Phase C spring" : "Distribution candidate · possible Phase C upthrust";
+  return { candidate, evidence: `${regime}. ${volume.event ?? "No qualifying high-activity event on the latest close"}. ${relative}`,
+    confirm: bullish ? above : below,
+    invalidate: bullish ? `A completed H1 close below ${low} followed by a failed reclaim.` : `A completed H1 close above ${high} followed by a retest that holds above it.` };
+}
