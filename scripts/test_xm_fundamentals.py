@@ -1,6 +1,7 @@
 import unittest
 
-from xm_fundamentals import reports, surprise, published
+from unittest.mock import patch
+from xm_fundamentals import collect, NEWS, reports, surprise, published
 
 
 class FundamentalInputs(unittest.TestCase):
@@ -23,6 +24,19 @@ class FundamentalInputs(unittest.TestCase):
         self.assertEqual(row[0]%60,13)
         self.assertFalse(list(published(rss.replace("www.fxstreet.com","other.example"),"FXStreet")))
 
+
+    @patch("xm_fundamentals.time.sleep")
+    def test_transient_failure_then_quiet_feed(self, sleep):
+        attempts=[]
+        def fetch(url):
+            if url!=NEWS: raise OSError("unavailable")
+            attempts.append(url)
+            if len(attempts)==1: raise TimeoutError()
+            return "<rss><channel><item><title>Regional equities</title><link>https://www.fxstreet.com/news/test</link><pubDate>Sun, 29 Nov 2026 13:00:00 GMT</pubDate></item></channel></rss>"
+        _,failures=collect(fetch,1795960000,{})
+        self.assertEqual(len(attempts),2)
+        self.assertNotIn("FXStreet: headlines",failures)
+        sleep.assert_called_once_with(1)
 
 if __name__=="__main__":
     unittest.main()

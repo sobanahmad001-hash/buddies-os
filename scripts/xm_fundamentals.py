@@ -3,6 +3,7 @@ from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from html import unescape
 import re
+import time
 from urllib.parse import urlparse
 from xml.etree import ElementTree
 
@@ -38,7 +39,10 @@ def reports(html, name, url):
         yield int(epoch[1])//1000, name, "MetaQuotes", {"url":url,"kind":"Indicator","values":fields}
 
 def published(xml, source):
-    for item in ElementTree.fromstring(xml.lstrip("\ufeff")).findall("./channel/item"):
+    channel=ElementTree.fromstring(xml.lstrip("\ufeff")).find("./channel")
+    if channel is None or not channel.findall("item"):
+        raise ValueError("Missing RSS channel or items")
+    for item in channel.findall("item"):
         title=unescape(item.findtext("title") or "").strip()
         url=(item.findtext("link") or "").strip()
         host=urlparse(url)
@@ -46,7 +50,8 @@ def published(xml, source):
         if host.scheme!="https" or not (host.hostname==allowed or (host.hostname or "").endswith("."+allowed)): continue
         date=item.findtext("pubDate")
         if not date or not title: continue
-        dt=parsedate_to_datetime(date)
+        try: dt=parsedate_to_datetime(date)
+        except (ValueError,TypeError,OverflowError): continue
         if dt.tzinfo is None: continue
         if source=="Fed":
             if "FOMC statement" in title: kind="Fed decision"
@@ -63,9 +68,16 @@ def collect(fetch, now, cache):
     failures=[]
     for url,(provider,name) in sources.items():
         try:
-            raw=fetch(url)
-            items=list(reports(raw,name,url) if name else published(raw,provider))
-            if not items: raise ValueError("No usable dated items")
+            attempts=3 if provider=="FXStreet" else 1
+            for attempt in range(attempts):
+                try:
+                    raw=fetch(url)
+                    items=list(reports(raw,name,url) if name else published(raw,provider))
+                    if not items and provider!="FXStreet": raise ValueError("No usable dated items")
+                    break
+                except (OSError,ValueError,ElementTree.ParseError):
+                    if attempt+1==attempts: raise
+                    time.sleep(2**attempt)
             for ts,title,source,metadata in items:
                 if since<=ts<=now+45*86400:
                     cache[f"{source}|{ts}|{title}"]=[ts,title,source,metadata]
