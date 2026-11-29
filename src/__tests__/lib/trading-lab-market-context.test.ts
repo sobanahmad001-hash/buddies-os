@@ -43,3 +43,18 @@ test('a configured feed with no usable candles is identified separately from mis
   expect(snapshot.feedStatus).toBe('unavailable');
   expect(snapshot.dataQuality.price).toBe('preview');
 });
+
+test("paired XM feeds drive hourly structure and Wyckoff from completed bars only", async()=>{
+  const {createAdminClient}=await import("@/lib/supabase/admin");
+  const rows=Array.from({length:65},(_,i)=>({time:1700000000+i*3600,open:100+i,high:103+i,low:99+i,close:102+i,volume:i===64?999999:21242}));
+  const maybeSingle=jest.fn().mockResolvedValue({data:{bars:rows},error:null});
+  (createAdminClient as jest.Mock).mockReturnValue({from:()=>({select:()=>({eq:()=>({maybeSingle})})})});
+  provider([]);
+  const result=await getLabSnapshot("paired","XAU/USD",false,"1h");
+  expect(result.candles).toHaveLength(64);
+  expect(result.currentPrice).toBe(rows[63].close);
+  expect(result.volume.measurements?.volume).toBe(21242);
+  expect(result.xmHourly?.regime).toBeDefined();
+  expect(result.source).toMatch(/XM Global/);
+  expect((global.fetch as jest.Mock).mock.calls.some(([url])=>String(url).includes("twelvedata"))).toBe(false);
+});
