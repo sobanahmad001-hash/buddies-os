@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 import MetaTrader5 as mt
+from xm_fundamentals import collect
 
 UTC = timezone.utc
 SYMBOLS = ("GOLD", "ETHUSD")
@@ -92,27 +93,36 @@ def historical_offset(ts):
     return None
 
 
-def reaction(sym,ts,offset):
+def reaction(sym,ts,offset,skip_minute=False):
     start=ts+offset*3600-900
-    data=minutes(sym,start,start+29*60)
-    if not all(start+i*60 in data for i in range(30)):
+    last_index=30 if skip_minute else 29
+    data=minutes(sym,start,start+last_index*60)
+    if not all(start+i*60 in data for i in range(last_index+1)):
         return None,None,"Incomplete M1 window"
     def summary(first):
         bars=[data[start+i*60] for i in range(first,first+15)]
         return {"change":round(float(bars[-1]["close"]-bars[0]["open"]),4),"ticks":sum(int(b["tick_volume"]) for b in bars)}
-    before,after=summary(0),summary(15)
+    before,after=summary(0),summary(last_index-14)
     # Include any quote jump at the scheduled release boundary.
-    after["change"]=round(float(data[start+29*60]["close"]-data[start+14*60]["close"]),4)
+    if not skip_minute: after["change"]=round(float(data[start+29*60]["close"]-data[start+14*60]["close"]),4)
     a,b=before["change"],after["change"]
     label="Flat after release" if b==0 else "Direction changed" if a*b<0 else "New direction" if a==0 else "Move accelerated" if abs(b)>abs(a) else "Move held pace" if abs(a)==abs(b) else "Move slowed"
     return before,after,label
 
 
-def make_calendar(now,offset,cache):
+def make_calendar(now,offset,cache,source_cache):
     rows=[]
     offsets={int(k):v for k,v in cache.items() if int(k)>now-32*86400}
-    for ts,name,source in calendar_events(now):
-        if ts+900<=now and ts not in offsets:
+    extra,failures=collect(request,now,source_cache)
+    scheduled=[(ts,name,source,{}) for ts,name,source in calendar_events(now)]
+    # Retain recent relevant headlines and the last policy decision separately.
+    headlines=[r for r in extra if r[2]=="FXStreet"][-24:]
+    policy=[r for r in extra if r[3]["kind"]=="Fed decision"][-1:]
+    other=[r for r in extra if r[2]!="FXStreet" and r[3]["kind"]!="Fed decision" and (now-31*86400<=r[0]<=now+14*86400 or (r[1]=="Fed policy rate" and r[0]<=now))]
+    for published,name,source,metadata in scheduled+other+policy+headlines:
+        # Exclude the partial publication minute on both sides of an intra-minute headline.
+        ts=published-published%60
+        if ts+900+(60 if published%60 else 0)<=now and ts not in offsets:
             try:
                 offsets[ts]=historical_offset(ts)
                 if offsets[ts] is not None: cache[str(ts)]=offsets[ts]
@@ -121,12 +131,12 @@ def make_calendar(now,offset,cache):
         for sym in SYMBOLS:
             before=after=None
             result=""
-            status="Upcoming" if ts>now else "Waiting for 15-minute window" if ts+900>now else "Historical clock unverified"
+            status="Upcoming" if ts>now else "Waiting for 15-minute window" if ts+900+(60 if published%60 else 0)>now else "Historical clock unverified"
             if offsets.get(ts) is not None:
-                before,after,result=reaction(sym,ts,offsets[ts])
+                before,after,result=reaction(sym,ts,offsets[ts],bool(published%60))
                 status=f"UTC+{offsets[ts]} checked against ETH minute returns" if after else result
-            rows.append(dict(name=name,utc=stamp(ts),source=source,symbol=sym,status=status,before=before,after=after,reaction=result))
-    return dict(asOf=stamp(now),offsetHours=offset,events=rows)
+            rows.append(dict(name=name,utc=stamp(published),**metadata,source=source,symbol=sym,status=status,before=before,after=after,reaction=result))
+    return dict(asOf=stamp(now),offsetHours=offset,events=rows,unavailable=failures)
 
 
 def run(once=False):
@@ -154,7 +164,7 @@ def run(once=False):
         request(ENDPOINT,{"fills":fills[i:i+250]})
     state["cursor"]=now
     if now-state.get("calendar",0)>=900 or once:
-        calendar=make_calendar(now,offset,state.setdefault("calibrations",{}))
+        calendar=make_calendar(now,offset,state.setdefault("calibrations",{}),state.setdefault("sources",{}))
         request(ENDPOINT,{"fills":[],"calendar":calendar})
         state["calendar"]=now
         print("Calendar rows:",len(calendar["events"]),"verified windows:",sum(e["after"] is not None for e in calendar["events"]),flush=True)
