@@ -1,4 +1,4 @@
-import { xmHourlyContext, xmScenarios, type XmBar } from "./xm-hourly";
+import { xmHourlyContext, xmScenarios, xmWyckoffPhase, type XmBar } from "./xm-hourly";
 import "server-only";
 import { resolveConnectorSecret } from "@/lib/trading-lab/connector-secrets";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -110,5 +110,5 @@ export async function getLabSnapshot(userId: string, symbol = "XAU/USD", allowDe
   // cannot distinguish a closed market from delayed or missing provider data.
   const fresh = !xm && !demo && ageAtEvaluationMs >= 0 && ageAtEvaluationMs < intervalMs;
   const lastBarClosedAt = xm ? new Date(Date.parse(last.time+"Z")+intervalMs).toISOString().slice(0,19)+" XM time" : new Date(closeTime).toISOString();
-  return { xmHourly: xm ? { regime:xm.regime, ...xmScenarios(structure) } : null, symbol, interval, source, demo, feedStatus, retrievedAt, lastBarClosedAt, asOf: last.time, currentPrice: last.close, candles, dataQuality: { price: demo ? "preview" : fresh ? "reported" : xm && Math.abs(ageAtEvaluationMs)<4*3600000 ? "broker-time-unverified" : "stale", volume: volume.available ? demo ? "preview" : "reported" : "unavailable", macro: macro.bias === "unavailable" ? "unavailable" : demo ? "preview" : "reported", positioning: positioning.bias === "unavailable" ? "unavailable" : "official-weekly", structure: structure.levels.length ? demo ? "preview" : xm ? "reported-hourly" : "reported-multi-timeframe" : "unavailable" }, fundamental, positioning, technical, volume, structure, decision: decide(fundamental, technical, volume, fresh, structure) };
+  return { xmHourly: xm ? { regime:xm.regime, ...xmScenarios(structure) } : null, symbol, interval, source, demo, feedStatus, retrievedAt, lastBarClosedAt, asOf: last.time, currentPrice: last.close, candles, dataQuality: { price: demo ? "preview" : fresh ? "reported" : xm && Math.abs(ageAtEvaluationMs)<4*3600000 ? "broker-time-unverified" : "stale", volume: volume.available ? demo ? "preview" : "reported" : "unavailable", macro: macro.bias === "unavailable" ? "unavailable" : demo ? "preview" : "reported", positioning: positioning.bias === "unavailable" ? "unavailable" : "official-weekly", structure: structure.levels.length ? demo ? "preview" : xm ? "reported-hourly" : "reported-multi-timeframe" : "unavailable" }, fundamental, positioning, technical, volume: xm ? { ...volume, phase: xmWyckoffPhase(xm.regime, volume, structure) } : volume, structure, decision: decide(fundamental, technical, volume, fresh, structure) };
 }
