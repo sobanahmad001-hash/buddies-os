@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 
 type Snapshot = {receivedAt:string|null; current?:{volume:number;time:number}; lastClosed?:{time:string;volume:number}; analysis?:string};
-export default function XmVolume() {
+export default function XmVolume({onClose}:{onClose:(time:string)=>void}) {
   const [feed,setFeed]=useState<Snapshot|null>(null);
   const [error,setError]=useState("");
   const [token,setToken]=useState("");
@@ -14,13 +14,13 @@ export default function XmVolume() {
         const response=await fetch("/api/trading-lab/mt5",{cache:"no-store"});
         if(!response.ok) throw Error("XM feed unavailable");
         const body=await response.json();
-        if(active){setFeed(body);setError("");}
+        if(active){setFeed(body);setError("");if(body.lastClosed)onClose(body.lastClosed.time);}
       } catch {if(active)setError("XM feed unavailable");}
       if(active)timer=setTimeout(refresh,10000);
     }
     void refresh();
     return ()=>{active=false;clearTimeout(timer);};
-  },[]);
+  },[onClose]);
   async function pair() {
     try {
       const res=await fetch("/api/trading-lab/mt5",{method:"POST"});

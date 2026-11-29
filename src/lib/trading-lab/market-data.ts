@@ -1,3 +1,4 @@
+import { xmHourlyContext, xmScenarios, type XmBar } from "./xm-hourly";
 import "server-only";
 import { resolveConnectorSecret } from "@/lib/trading-lab/connector-secrets";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -68,8 +69,19 @@ export async function getLabSnapshot(userId: string, symbol = "XAU/USD", allowDe
   const interval = normalizeLabInterval(requestedInterval);
   let candles: LabCandle[] | null = null; let source = "Twelve Data"; let demo = false;
   let feedStatus: "reported" | "unconfigured" | "unavailable" = "reported";
+  let xm: ReturnType<typeof xmHourlyContext> | null = null;
+  if (interval === "1h" && ["XAU/USD","GOLD"].includes(symbol.toUpperCase())) {
+    const {data,error}=await createAdminClient().from("trading_mt5_feeds").select("bars").eq("user_id",userId).maybeSingle();
+    if(error) throw new Error("Could not read your XM feed");
+    if(data) {
+      if(!Array.isArray(data.bars) || data.bars.length<21) throw new Error("Waiting for completed XM hourly bars");
+      xm=xmHourlyContext(data.bars as XmBar[]);
+      candles=xm.candles;
+      source="XM Global MT5 · GOLD · broker time · tick volume";
+    }
+  }
   try {
-    candles = await twelveDataCandles(userId, symbol, interval);
+    candles ??= await twelveDataCandles(userId, symbol, interval);
     if (!candles) feedStatus = "unconfigured";
   } catch (error) {
     if (!allowDemo) throw error;
@@ -79,7 +91,7 @@ export async function getLabSnapshot(userId: string, symbol = "XAU/USD", allowDe
   const retrievedAt = new Date().toISOString();
   const technical = technicalPillar(candles); const volume = volumePillar(candles);
   let structureHistories: { D1: LabCandle[]; H4: LabCandle[]; H1: LabCandle[] };
-  if (demo) {
+  if (xm) { structureHistories = { H1: candles, H4: [], D1: [] }; } else if (demo) {
     const history = demoCandles(1200); structureHistories = buildStructureHistories(history);
   } else {
     const safeHistory = async (interval: string, outputsize: number, fallback: LabCandle[]) => { try { return await twelveDataCandles(userId, symbol, interval, outputsize) ?? fallback; } catch { return fallback; } };
@@ -92,11 +104,11 @@ export async function getLabSnapshot(userId: string, symbol = "XAU/USD", allowDe
   const fundamental: PillarResult = availableFundamentals.length ? { bias: availableFundamentals.reduce((sum, item) => sum + item.score, 0) > 0 ? "bullish" : availableFundamentals.reduce((sum, item) => sum + item.score, 0) < 0 ? "bearish" : "neutral", score: availableFundamentals.reduce((sum, item) => sum + item.score, 0), confidence: Math.round(availableFundamentals.reduce((sum, item) => sum + item.confidence, 0) / availableFundamentals.length), summary: `${macro.summary}; ${positioning.summary}`, evidence: [...macro.evidence, ...positioning.evidence], warnings: [...macro.warnings, ...positioning.warnings] } : { bias: "unavailable", score: 0, confidence: 0, summary: "Macro and positioning data are unavailable", evidence: [], warnings: [...macro.warnings, ...positioning.warnings] };
   const last = candles.at(-1)!;
   const intervalMs = intervalMinutes[interval] * 60_000;
-  const closeTime = Date.parse(last.time) + intervalMs;
+  const closeTime = Date.parse(xm ? last.time+"Z" : last.time) + intervalMs;
   const ageAtEvaluationMs = Date.now() - closeTime;
   // A later completed bar is expected after one full interval. A gap alone
   // cannot distinguish a closed market from delayed or missing provider data.
-  const fresh = !demo && ageAtEvaluationMs >= 0 && ageAtEvaluationMs < intervalMs;
-  const lastBarClosedAt = new Date(closeTime).toISOString();
-  return { symbol, interval, source, demo, feedStatus, retrievedAt, lastBarClosedAt, asOf: last.time, currentPrice: last.close, candles, dataQuality: { price: demo ? "preview" : fresh ? "reported" : "stale", volume: volume.available ? demo ? "preview" : "reported" : "unavailable", macro: macro.bias === "unavailable" ? "unavailable" : demo ? "preview" : "reported", positioning: positioning.bias === "unavailable" ? "unavailable" : "official-weekly", structure: structure.levels.length ? demo ? "preview" : "reported-multi-timeframe" : "unavailable" }, fundamental, positioning, technical, volume, structure, decision: decide(fundamental, technical, volume, fresh, structure) };
+  const fresh = !xm && !demo && ageAtEvaluationMs >= 0 && ageAtEvaluationMs < intervalMs;
+  const lastBarClosedAt = xm ? new Date(Date.parse(last.time+"Z")+intervalMs).toISOString().slice(0,19)+" XM time" : new Date(closeTime).toISOString();
+  return { xmHourly: xm ? { regime:xm.regime, ...xmScenarios(structure) } : null, symbol, interval, source, demo, feedStatus, retrievedAt, lastBarClosedAt, asOf: last.time, currentPrice: last.close, candles, dataQuality: { price: demo ? "preview" : fresh ? "reported" : xm && Math.abs(ageAtEvaluationMs)<4*3600000 ? "broker-time-unverified" : "stale", volume: volume.available ? demo ? "preview" : "reported" : "unavailable", macro: macro.bias === "unavailable" ? "unavailable" : demo ? "preview" : "reported", positioning: positioning.bias === "unavailable" ? "unavailable" : "official-weekly", structure: structure.levels.length ? demo ? "preview" : xm ? "reported-hourly" : "reported-multi-timeframe" : "unavailable" }, fundamental, positioning, technical, volume, structure, decision: decide(fundamental, technical, volume, fresh, structure) };
 }
