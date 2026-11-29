@@ -37,7 +37,7 @@ export function xmScenarios(structure: ReturnType<typeof structurePillar>) {
 
 export function xmWyckoffPhase(
   regime: string,
-  volume: ReturnType<typeof import("./engine").volumePillar>,
+  volume: Pick<ReturnType<typeof import("./engine").volumePillar>, "relativeVolume" | "event">,
   structure: Pick<ReturnType<typeof structurePillar>, "support" | "resistance">,
 ) {
   const low = structure.support?.price;
