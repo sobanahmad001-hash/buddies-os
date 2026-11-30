@@ -13,6 +13,7 @@ export const chatContextSchema = z.object({
 export const chatInputSchema = z.object({
   sessionId: z.string().uuid(), requestId: z.string().uuid(),
   expectedRevision: z.number().int().nonnegative(), prompt: z.string().trim().min(1).max(8000),
+  attachment: z.object({name:z.string().min(1).max(180),mime:z.enum(["image/png","image/jpeg","image/webp","text/plain"]),data:z.string().min(1).max(1400000)}).strict().refine(a=>a.mime==="text/plain"?a.data.length<=32000:/^[A-Za-z0-9+/]+={0,2}$/.test(a.data),"Invalid attachment").optional(),
   context: chatContextSchema, research: z.boolean().default(false), deepAnalysis: z.boolean().default(false),
   provider: z.string().max(40).optional(), model: z.string().max(100).optional(),
 }).strict();

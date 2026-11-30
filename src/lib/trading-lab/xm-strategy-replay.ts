@@ -87,7 +87,39 @@ export function replayRequest(prompt:string,now=new Date()){
   return {symbol:gold?"GOLD":"ETHUSD",daily,start,end};
 }
 
-export function replayReport(symbol:string,daily:boolean,start:string,end:string,history:Record<string,string>){
+// Research variant with an explicit broker-clock session and M5 trigger.
+function rangeReplay(symbol:string,bars:Bar[],start:string,end:string,session:string){
+  const trades:Closed[]=[];
+  let open:Position|null=null, range:Bar[]=[], day="", count=0, pending=0, stop=0, previous=0;
+  const [hour,minute]=session.split(":").map(Number), first=hour*60+minute;
+  for(const b of bars){
+    if(b.time<start)continue;
+    if(b.time>=end)break;
+    const date=b.time.slice(0,10), clock=Number(b.time.slice(11,13))*60+Number(b.time.slice(14,16));
+    if(date!==day){range=[];count=0;pending=0;day=date;}
+    if(clock>=first && clock<first+30)range.push(b);
+    const valid=range.length===6 && range[0].epoch+1500===range[5].epoch;
+    if(!open && pending && previous+300===b.epoch && clock<first+240){
+      const entry=b.open+(pending===1?b.spread:0),risk=pending*(entry-stop);
+      if(risk>0){open={symbol,family:"M5 range rejection",side:pending,entered:b.time,entry,stop,target:entry+pending*2*risk,risk};count++;}
+    }
+    pending=0;previous=b.epoch;
+    if(open){
+      const {side,entry,target,risk}=open, ask=side<0?b.spread:0, opening=b.open+ask;
+      const exit=date!==open.entered.slice(0,10)||clock>=first+240||side*(opening-open.stop)<=0||side*(opening-target)>=0?opening:
+        side*((side>0?b.low:b.high)+ask-open.stop)<=0?open.stop:
+        side*((side>0?b.high:b.low)+ask-target)>=0?target:undefined;
+      if(exit!==undefined){trades.push({...open,exit,exited:b.time,R:side*(exit-entry)/risk});open=null;}
+      continue;
+    }
+    if(!valid||count>=2||clock<first+30||clock>=first+235)continue;
+    const low=Math.min(...range.map(x=>x.low)),high=Math.max(...range.map(x=>x.high));
+    if(b.close<=low||b.close>=high||(b.low<low)===(b.high>high))continue;
+    pending=b.low<low?1:-1;stop=pending===1?b.low:b.high+b.spread;
+  }
+  return {trades,open};
+}
+export function replayReport(symbol:string,daily:boolean,start:string,end:string,history:Record<string,string>,rangeSession?:string){
   const frame=daily?"D1":"M5";
   if(!history[frame] || (!daily&&!history.H1))return "XM history is incomplete for this replay.";
   const bars=decodeHistory(history[frame]),h=daily?bars:decodeHistory(history.H1);
@@ -97,11 +129,11 @@ export function replayReport(symbol:string,daily:boolean,start:string,end:string
   const ref=end==="2026-11-29" && start===(daily?"2020-01-01":"2026-10-29");
   if(bars[0].time.slice(0,10)>start || (!ref && bars.at(-1)!.time.slice(0,10)<lastDay) ||
     h.filter(b=>b.time<start).length<48)return "The stored XM history or trend warm-up does not cover this request. "+frame+" coverage: "+coverage+".";
-  const {trades,open}=simulate(symbol,daily,h,bars,start,end);
+  const {trades,open}=rangeSession?rangeReplay(symbol,bars,start,end,rangeSession):simulate(symbol,daily,h,bars,start,end);
   let net=0,peak=0,drawdown=0;
   for(const t of trades){net+=t.R;peak=Math.max(peak,net);drawdown=Math.max(drawdown,peak-net);}
   const wins=trades.filter(t=>t.R>0).length;
-  return [symbol+" "+(daily?"daily structural target":"scalp 1:2")+" · "+start+" through "+lastDay+" (XM broker dates)",
+  return [symbol+" "+(rangeSession?"M5 range rejection 1:2 · "+rangeSession+" broker time · first 30m range, 4h session, max two entries, sweep-extreme stop, no news/spread filter or staged sizing":daily?"daily structural target":"scalp 1:2")+" · "+start+" through "+lastDay+" (XM broker dates)",
     trades.length+" closed · "+wins+" wins · "+(trades.length?(100*wins/trades.length).toFixed(1)+"% wins":"no closed trades")+" · "+net.toFixed(2)+"R net · "+drawdown.toFixed(2)+"R max closed-trade drawdown",
     "Historical XM spread included. Commission, slippage and financing excluded. Same-bar ties use the stop first.",
     ...trades.map(t=>t.entered.slice(0,16)+" "+(t.side===1?"long":"short")+" "+t.entry.toFixed(2)+" · stop "+t.stop.toFixed(2)+" · target "+t.target.toFixed(2)+" · exit "+t.exit.toFixed(2)+" on "+t.exited.slice(0,16)+" · "+t.R.toFixed(2)+"R"),
