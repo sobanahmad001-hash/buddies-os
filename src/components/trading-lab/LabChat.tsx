@@ -7,9 +7,23 @@ export default function LabChat({context,onContext,onSaved,compact=false}:{conte
   const [sessions,setSessions]=useState<any[]>([]),[session,setSession]=useState<any>(null),[messages,setMessages]=useState<(ChatMessage&{request_id:string;metadata?:{sourceSession?:string}})[]>([]),[prompt,setPrompt]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[draftStatus,setDraftStatus]=useState(""),[research,setResearch]=useState(false);
   const [deepAnalysis,setDeepAnalysis]=useState(false);
   const newId=useRef<string>(""),pending=useRef<any>(null),active=useRef(0);
-  const reloadSessions=async()=>setSessions((await labApi("chat")).sessions);
+  const reloadSessions=async()=>{const rows=(await labApi("chat")).sessions;setSessions(rows);return rows as {id:string}[];};
   const select=async(id:string)=>{const turn=++active.current;try{const data=await labApi(`chat?id=${encodeURIComponent(id)}`);if(turn!==active.current)return;setSession(data.session);setMessages(data.messages);setPrompt(data.session.lab_draft??"");onContext({strategyId:data.session.lab_context?.strategyId??null,strategyVersionId:data.session.lab_context?.strategyVersionId??null,experimentId:data.session.lab_context?.experimentId??null,paperRunId:data.session.lab_context?.paperRunId??null});localStorage.setItem("buddies.lab.session",id);setError("");}catch(e){if(turn===active.current)setError((e as Error).message);}};
-  useEffect(()=>{newId.current=crypto.randomUUID();void reloadSessions().then(()=>{const id=localStorage.getItem("buddies.lab.session");if(id)void select(id);}).catch(e=>setError(e.message));return()=>{active.current++;};},[]);
+  useEffect(()=>{
+    let mounted=true;
+    newId.current=crypto.randomUUID();
+    const initial=active.current;
+    void reloadSessions().then(rows=>{
+      if(!mounted || initial!==active.current)return;
+      const saved=localStorage.getItem("buddies.lab.session");
+      const id=rows.find(row=>row.id===saved)?.id??rows[0]?.id;
+      if(id)void select(id);
+    }).catch(e=>mounted&&setError(e.message));
+    const refresh=()=>{if(document.visibilityState==="visible")void reloadSessions().catch(e=>mounted&&setError(e.message));};
+    window.addEventListener("focus",refresh);
+    const interval=window.setInterval(refresh,30000);
+    return()=>{mounted=false;active.current++;window.removeEventListener("focus",refresh);window.clearInterval(interval);};
+  },[]);
   useEffect(()=>{if(!session||busy)return;setDraftStatus("Saving draft…");const timeout=setTimeout(()=>{void fetch("/api/trading-lab/chat",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({sessionId:session.id,expectedRevision:session.lab_revision,draft:prompt})}).then(async r=>{if(!r.ok)throw new Error((await r.json()).error);setDraftStatus("Draft saved");}).catch(e=>setDraftStatus(`Draft not saved: ${e.message}`));},700);return()=>clearTimeout(timeout);},[prompt,session?.id,session?.lab_revision,busy]);
   const [family,setFamily]=useState<"Scalping"|"Long-term daily">("Scalping");
   const send=async(retry=false,question=prompt)=>{if(busy||(!retry&&!question.trim()))return;setBusy(true);setError("");const body=retry&&pending.current?pending.current:{sessionId:session?.id??newId.current,requestId:crypto.randomUUID(),expectedRevision:session?.lab_revision??0,prompt:question,context,research,deepAnalysis};pending.current=body;
@@ -17,7 +31,7 @@ export default function LabChat({context,onContext,onSaved,compact=false}:{conte
   const approve=async(message:ChatMessage&{request_id:string})=>{setBusy(true);setError("");try{const r=await labApi("chat/actions",{sessionId:session.id,requestId:message.request_id,expectedRevision:session.lab_revision,approved:true});await select(session.id);await onSaved(r.receipt);}catch(e){setError((e as Error).message);await select(session.id);}finally{setBusy(false);}};
   const resumePending=()=>{const m=messages.find(m=>m.metadata?.status==="pending");const user=messages.find(x=>x.request_id===m?.request_id&&x.role==="user");if(!m||!user)return;pending.current={sessionId:session.id,requestId:m.request_id,expectedRevision:session.lab_revision,prompt:user.content,context:{strategyId:null,strategyVersionId:null,experimentId:null,paperRunId:null,...Object.fromEntries(Object.entries((user.metadata as any).context??context).filter(([k])=>k!=="research"&&k!=="deepAnalysis"))},deepAnalysis:(user.metadata as any).context?.deepAnalysis??false,research:(user.metadata as any).context?.research??false};void send(true);};
   return <section className={`${panelClass} ${compact?"lg:sticky lg:top-3":""}`}><div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-lg font-bold">Ask the Lab</h2><p className="text-xs text-muted">Analyze XM candles, test a strategy, or review synced fills.</p></div><button disabled={busy} onClick={()=>{active.current++;newId.current=crypto.randomUUID();pending.current=null;setSession(null);setMessages([]);setPrompt("");setError("");localStorage.removeItem("buddies.lab.session");}} className="rounded-lg border border-line px-3 py-2 text-xs">New conversation</button></div>
-    <select aria-label="Saved conversation" className={inputClass} value={session?.id??""} disabled={busy} onChange={e=>e.target.value&&void select(e.target.value)}><option value="">New conversation</option>{sessions.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}</select>
+    <label className="mt-3 block text-sm font-semibold">Chat history<select aria-label="Saved conversation" className={inputClass} value={session?.id??""} disabled={busy} onChange={e=>e.target.value&&void select(e.target.value)}><option value="">New conversation</option>{sessions.map(s=><option key={s.id} value={s.id}>{s.title} · {new Date(s.updated_at).toLocaleDateString()}</option>)}</select></label>
     <div className="my-4 space-y-2">
       <div aria-label="Strategy type" className="flex flex-wrap gap-2">{(["Scalping","Long-term daily"] as const).map(type=><button key={type} type="button" aria-pressed={family===type} onClick={()=>setFamily(type)} className={family===type?"rounded-full bg-accent px-3 py-2 text-xs font-bold text-white":"rounded-full border border-line px-3 py-2 text-xs"}>{type}</button>)}</div>
       <div aria-label="Suggested questions" className="flex flex-wrap gap-2">
