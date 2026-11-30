@@ -129,7 +129,8 @@ export async function POST(req:NextRequest) {
   }
   let payload:any;
   try {
-    const evidence:Record<string,unknown>={};
+    const inventory=await db.from("trading_xm_replay_history").select("symbol,timeframe").eq("user_id",user.id);
+    const evidence:Record<string,unknown>={xmReplay:{availableSeries:inventory.error?null:inventory.data,usage:"Chat runs built-in scalp and daily backtests against synced XM history. Specify GOLD or ETHUSD and a date range or last month."}};
     if (/\b(market|wyckoff|structure|levels?|hourly|candles?)\b/i.test(input.prompt)){
       try {
         const {getLabSnapshot}=await import("@/lib/trading-lab/market-data");
@@ -137,7 +138,7 @@ export async function POST(req:NextRequest) {
         evidence.goldHourly={symbol:m.symbol,source:m.source,asOf:m.asOf,verifiedUtc:m.verifiedUtc,demo:m.demo,quality:m.dataQuality,close:m.currentPrice,structure:m.xmHourly,technical:m.technical,volume:m.volume};
       } catch {evidence.goldHourly={unavailable:true};}
     }
-    if (/\b(fills?|executions?|journal|broker trades)\b/i.test(input.prompt)){
+    if (/\b(fills?|executions?|journal|account|performance|broker trades)\b/i.test(input.prompt)){
       const fills=await db.from("trading_xm_fills").select("symbol,time_msc,side,entry_kind,lots,price,commission,fee,swap,profit,currency").eq("user_id",user.id).order("time_msc",{ascending:false}).limit(40);
       evidence.xmExecutions=fills.error?{unavailable:true}:{latestFills:fills.data,limit:40,note:"Executions can be partial fills. These rows alone do not establish complete round trips or all-time performance."};
     }

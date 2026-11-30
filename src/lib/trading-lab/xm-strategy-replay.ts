@@ -70,10 +70,10 @@ export function simulate(symbol: string,daily: boolean,h: Bar[],bars: Bar[],star
 }
 
 export function replayRequest(prompt:string,now=new Date()){
-  if (!/\b(backtest|replay)\b/i.test(prompt) || !/\b(scalp\w*|daily|long.term)\b/i.test(prompt)) return null;
+  if (!/\b(back[\s-]?test(?:ing|s)?|replay)\b/i.test(prompt)) return null;
   const gold=/\b(gold|xau\/?usd)\b/i.test(prompt), eth=/\b(eth|ethereum|eth\/?usd)\b/i.test(prompt);
   const daily=/\b(daily|long.term)\b/i.test(prompt), scalp=/\bscalp\w*\b/i.test(prompt);
-  if(gold===eth || daily===scalp)return {help:"Choose one instrument (GOLD or ETHUSD) and one strategy (scalp or daily)."};
+  if(gold===eth || daily===scalp)return {help:"For an XM replay, include the instrument, strategy and period. Try “backtest GOLD scalp last month” or “backtest ETHUSD daily reference sample”."};
   const dates=prompt.match(/\b\d{4}-\d{2}-\d{2}\b/g);
   let start:string,end:string;
   if(dates?.length===2 && dates.every(d=>Number.isFinite(Date.parse(d)) && new Date(d).toISOString().startsWith(d)) && dates[0]<=dates[1]){
