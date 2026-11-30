@@ -14,6 +14,9 @@ export default function LabChat({context,onContext,onSaved,compact=false}:{conte
     const data=image?await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(",")[1]);r.onerror=()=>reject(new Error("File could not be read."));r.readAsDataURL(file);}):await file.text();
     setAttachment({name:file.name.slice(0,180),mime:image?file.type:"text/plain",data});setError("");
   };
+  const [entryRuns,setEntryRuns]=useState<{id:string;name:string;strategy_version_id:string;experiment_id:string}[]>([]);
+  const refreshEntryRuns=()=>{void labApi("paper").then(r=>setEntryRuns(r.runs.filter((run:any)=>run.mode==="rules"))).catch(e=>setError(e.message));};
+  useEffect(refreshEntryRuns,[]);
   const [deepAnalysis,setDeepAnalysis]=useState(false);
   const newId=useRef<string>(""),pending=useRef<any>(null),active=useRef(0);
   const reloadSessions=async()=>{const rows=(await labApi("chat")).sessions;setSessions(rows);return rows as {id:string}[];};
@@ -43,9 +46,10 @@ export default function LabChat({context,onContext,onSaved,compact=false}:{conte
     <label className="mt-3 block text-sm font-semibold">Chat history<select aria-label="Saved conversation" className={inputClass} value={session?.id??""} disabled={busy} onChange={e=>e.target.value&&void select(e.target.value)}><option value="">New conversation</option>{sessions.map(s=><option key={s.id} value={s.id}>{s.title} · {new Date(s.updated_at).toLocaleDateString()}</option>)}</select></label>
     <div className="my-4 space-y-2">
       <div aria-label="Strategy type" className="flex flex-wrap gap-2">{(["Scalping","Long-term daily"] as const).map(type=><button key={type} type="button" aria-pressed={family===type} onClick={()=>setFamily(type)} className={family===type?"rounded-full bg-accent px-3 py-2 text-xs font-bold text-white":"rounded-full border border-line px-3 py-2 text-xs"}>{type}</button>)}</div>
+      <label className="block text-sm">Entry strategy<select className={inputClass} value={context.paperRunId??""} disabled={busy} onFocus={refreshEntryRuns} onChange={e=>{const r=entryRuns.find(run=>run.id===e.target.value);onContext({strategyId:null,strategyVersionId:r?.strategy_version_id??null,experimentId:r?.experiment_id??null,paperRunId:r?.id??null});}}><option value="">Choose a rules-based paper run</option>{entryRuns.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
       <div aria-label="Suggested questions" className="flex flex-wrap gap-2">
         {[
-          ["Explain setup",family==="Scalping"?"Explain the GOLD 1:2 scalp pullback rules and what invalidates a setup.":"Explain the daily trend pullback rules and how the structural target is chosen."],
+          ["Check entry now","Entry check: should I enter now under my selected strategy?"],["Explain setup",family==="Scalping"?"Explain the GOLD 1:2 scalp pullback rules and what invalidates a setup.":"Explain the daily trend pullback rules and how the structural target is chosen."],
           ...["GOLD","ETH"].map(symbol=>["Replay "+symbol,"Backtest "+symbol+" "+(family==="Scalping"?"scalp":"daily")+" reference sample"]),
           ...(family==="Scalping"?[["Paper status","GOLD scalp forward test"]]:[])
         ].map(([label,question])=><button key={label} type="button" disabled={busy||!!prompt.trim()} onClick={()=>void send(false,question)} className="rounded-lg border border-line px-3 py-2 text-sm hover:border-accent">{label}</button>)}
