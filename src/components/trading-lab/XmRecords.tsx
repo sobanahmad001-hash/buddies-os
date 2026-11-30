@@ -1,11 +1,12 @@
 "use client";
+import XmPerformance from "./XmPerformance";
+import type { XmFill as Fill } from "@/lib/trading-lab/xm-outcomes";
 import {useEffect,useState} from "react";
 import {createClient} from "@/lib/supabase/client";
 
 type Summary={change:number;ticks:number};
 type EventRow={name:string;utc:string;source:"BEA"|"BLS"|"Fed"|"MetaQuotes"|"FXStreet";kind?:string;url?:string;values?:{actual:string;forecast:string;previous:string;surprise?:string};symbol:string;status:string;before:Summary|null;after:Summary|null;reaction:string};
 type Calendar={asOf:string;offsetHours:number|null;unavailable?:string[];events:EventRow[]};
-type Fill={ticket:string;position_id:string;symbol:string;time_msc:number;side:string;lots:number;price:number;commission:number;fee:number;swap:number;profit:number;currency:string;entry_kind:number};
 const sources={Fed:"https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",FXStreet:"https://www.fxstreet.com/news",MetaQuotes:"https://www.mql5.com/en/economic-calendar",BEA:"https://www.bea.gov/news/schedule",BLS:"https://www.bls.gov/schedule/"};
 const clock=(ms:number)=>new Date(ms).toISOString().slice(0,16).replace("T"," ");
 const number=(v:number)=>Number(v).toLocaleString(undefined,{maximumFractionDigits:4});
@@ -56,7 +57,7 @@ export default function XmRecords({view}:{view:"calendar"|"journal"}) {
   return <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
     <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-bold">{view==="journal"?"XM trading history":"Economic releases and market reactions"}</h2><select aria-label="XM instrument" className="rounded border border-line bg-canvas p-2" value={symbol} onChange={e=>setSymbol(e.target.value)}><option>GOLD</option><option>ETHUSD</option></select></div>
     {message&&<p role="status">{message}</p>}
-    {view==="journal"?<><p className="text-sm">{grouped.size} positions · {fills.filter(f=>f.symbol===symbol).length} imported fills · XM broker time</p>
+    {view==="journal"?<>{!message && <XmPerformance groups={grouped}/>}<p className="text-sm">{grouped.size} positions · {fills.filter(f=>f.symbol===symbol).length} imported fills · XM broker time</p>
     {Array.from(grouped,([id,rows])=><details key={id} className="border-t border-line py-2"><summary>{clock(rows[0].time_msc)} · Position {id} · {rows.length} fills</summary>{rows.map(f=><p key={f.ticket} className="my-2 text-sm">{clock(f.time_msc)} · {f.side} {number(f.lots)} lots at {number(f.price)} · {["entry","exit","reversal","close by"][f.entry_kind]} · Deal {f.ticket}<br/>Profit {number(f.profit)} · Commission {number(f.commission)} · Swap {number(f.swap)} · Fee {number(f.fee)} {f.currency}</p>)}</details>)}</>:
     <><p className="text-sm">XM one-minute bars show price and tick activity for 15 minutes on each side. Headlines use publication time. For a mid-minute headline, the partial minute is excluded.</p>
     {calendar&&<p className="text-xs text-muted">Updated {clock(Date.parse(calendar.asOf))} UTC · XM clock {calendar.offsetHours===null?"unverified":`UTC+${calendar.offsetHours}`}</p>}
