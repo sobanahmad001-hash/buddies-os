@@ -8,6 +8,7 @@ export const chatContextSchema = z.object({
   strategyId: z.string().uuid().nullable().default(null),
   strategyVersionId: z.string().uuid().nullable().default(null),
   experimentId: z.string().uuid().nullable().default(null),
+  xmGoldScalp:z.literal(true).optional(),
   paperRunId: z.string().uuid().nullable().default(null),
 }).strict();
 export const chatInputSchema = z.object({
