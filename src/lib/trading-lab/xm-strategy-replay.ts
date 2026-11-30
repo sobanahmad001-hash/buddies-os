@@ -1,0 +1,109 @@
+import { gunzipSync } from "node:zlib";
+import { structurePillar } from "./engine";
+import { xmHourlyContext } from "./xm-hourly";
+
+type Bar = {time:string;epoch:number;open:number;high:number;low:number;close:number;spread:number;volume:number};
+type Position = {symbol:string;family:string;side:number;entered:string;entry:number;stop:number;target:number;risk:number};
+type Closed = Position & {exited:string;exit:number;R:number};
+
+export function decodeHistory(value:string):Bar[]{
+  const csv=gunzipSync(Buffer.from(value,"base64"),{maxOutputLength:8_000_000}).toString("utf8").trim();
+  return csv.split(/\r?\n/).slice(1).map(line=>{
+    const [epoch,open,high,low,close,spread,volume]=line.split(",").map(Number);
+    return {epoch,time:new Date(epoch*1000).toISOString(),open,high,low,close,spread,volume};
+  });
+}
+
+function pivot(bars: Bar[],i: number,dir: number){
+  const side=dir===1?'low':'high';
+  return [i-2,i-1,i+1,i+2].every(j=>dir*(bars[j][side]-bars[i][side])>0);
+}
+export function simulate(symbol: string,daily: boolean,h: Bar[],bars: Bar[],start: string,end: string){
+  const scope=daily?bars:h; const trades: Closed[]=[];
+  let position: Position | null=null, lastContext=-1,j=0;
+  const previous: Record<number,number|null>={1:null,'-1':null};
+  let ctx: {regime:string;levels:{price:number}[]}={regime:'',levels:[]};
+  const sample=start;
+  for(let i=5;i<bars.length;i++){
+    const b=bars[i],sig=bars[i-1];
+    if(b.time>=end)break;
+    if(daily)j=i-1;
+    else while(j+1<h.length && h[j+1].epoch+3600<=b.epoch)j++;
+    const p=i-3;
+    const found=[];
+    for(const d of [1,-1]){
+      if(!pivot(bars,p,d))continue;
+      const price=d===1?bars[p].low:bars[p].high;
+      if(previous[d]!==null && d*(price-previous[d]!)>0 && d*(sig.close-(d===1?bars[i-2].high:bars[i-2].low))>0)found.push({d,price});
+      previous[d]=price;
+    }
+    if(!position && found.length && b.time>=sample && j>=48 && (daily||sig.epoch+300===b.epoch)){
+      if(j!==lastContext){
+        const hist=scope.slice(j-47,j+1);
+        const {regime}=xmHourlyContext([...hist.map(b=>({...b,time:b.epoch})),{...hist[0],time:b.epoch}]);
+        const levels=structurePillar({[daily?'D1':'H1']:hist},hist,b.epoch*1000);
+        ctx={regime,levels:[...levels.levels,levels.support,levels.resistance].filter(x=>x!==null)};
+        lastContext=j;
+      }
+      for(const {d,price} of found){
+        if(!ctx.regime.startsWith(d===1?'Uptrend':'Downtrend'))continue;
+        const entry=b.open+(d===1?b.spread:0),stop=price+(d===-1?sig.spread:0),risk=d*(entry-stop);
+        if(risk<=0)continue;
+        const levels=ctx.levels.map(l=>l.price+(d===-1?sig.spread:0)).filter(x=>d*(x-entry)>0).sort((a,z)=>d*(a-z));
+        if(!levels.length||(!daily&&d*(levels[0]-entry)<2*risk))continue;
+        position={symbol,family:daily?'Daily':'Scalp',side:d,entered:b.time,entry,stop,target:daily?levels[0]:entry+d*2*risk,risk};break;
+      }
+    }
+    if(!position)continue;
+    const {side:d,entry,stop,target,risk}=position;
+    const adjustment=d===-1?b.spread:0, open=b.open+adjustment;
+    const adverse=(d===1?b.low:b.high)+adjustment, favorable=(d===1?b.high:b.low)+adjustment;
+    let exit;
+    if(!daily && b.time.slice(0,10)!==position.entered.slice(0,10))exit=open;
+    else if(d*(open-stop)<=0 || d*(open-target)>=0)exit=open;
+    else if(d*(adverse-stop)<=0)exit=stop;
+    else if(d*(favorable-target)>=0)exit=target;
+    else if(!daily && b.time.slice(11,16)>='23:50')exit=b.close+adjustment;
+    if(exit!==undefined){trades.push({...position,exited:b.time,exit,R:d*(exit-entry)/risk});position=null;}
+  }
+  return {trades,open:position};
+}
+
+export function replayRequest(prompt:string,now=new Date()){
+  if (!/\b(backtest|replay)\b/i.test(prompt) || !/\b(scalp\w*|daily|long.term)\b/i.test(prompt)) return null;
+  const gold=/\b(gold|xau\/?usd)\b/i.test(prompt), eth=/\b(eth|ethereum|eth\/?usd)\b/i.test(prompt);
+  const daily=/\b(daily|long.term)\b/i.test(prompt), scalp=/\bscalp\w*\b/i.test(prompt);
+  if(gold===eth || daily===scalp)return {help:"Choose one instrument (GOLD or ETHUSD) and one strategy (scalp or daily)."};
+  const dates=prompt.match(/\b\d{4}-\d{2}-\d{2}\b/g);
+  let start:string,end:string;
+  if(dates?.length===2 && dates.every(d=>Number.isFinite(Date.parse(d)) && new Date(d).toISOString().startsWith(d)) && dates[0]<=dates[1]){
+    start=dates[0];end=new Date(Date.parse(dates[1])+86400000).toISOString().slice(0,10);
+  }else if(!dates && /last month/i.test(prompt)){
+    start=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-1,1)).toISOString().slice(0,10);
+    end=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1)).toISOString().slice(0,10);
+  }else if(!dates && /reference (sample|period)/i.test(prompt)){
+    start=daily?"2020-01-01":"2026-10-29";end="2026-11-29";
+  }else return {help:"Use two inclusive dates (YYYY-MM-DD), “last month” for the previous calendar month, or “reference sample” for the original replay."};
+  return {symbol:gold?"GOLD":"ETHUSD",daily,start,end};
+}
+
+export function replayReport(symbol:string,daily:boolean,start:string,end:string,history:Record<string,string>){
+  const frame=daily?"D1":"M5";
+  if(!history[frame] || (!daily&&!history.H1))return "XM history is incomplete for this replay.";
+  const bars=decodeHistory(history[frame]),h=daily?bars:decodeHistory(history.H1);
+  if(!bars.length||!h.length)return "No XM candles available.";
+  const coverage=bars[0].time.slice(0,10)+" through "+bars[bars.length-1].time.slice(0,10);
+  const lastDay=new Date(Date.parse(end)-86400000).toISOString().slice(0,10);
+  const ref=end==="2026-11-29" && start===(daily?"2020-01-01":"2026-10-29");
+  if(bars[0].time.slice(0,10)>start || (!ref && bars.at(-1)!.time.slice(0,10)<lastDay) ||
+    h.filter(b=>b.time<start).length<48)return "The stored XM history or trend warm-up does not cover this request. "+frame+" coverage: "+coverage+".";
+  const {trades,open}=simulate(symbol,daily,h,bars,start,end);
+  let net=0,peak=0,drawdown=0;
+  for(const t of trades){net+=t.R;peak=Math.max(peak,net);drawdown=Math.max(drawdown,peak-net);}
+  const wins=trades.filter(t=>t.R>0).length;
+  return [symbol+" "+(daily?"daily structural target":"scalp 1:2")+" · "+start+" through "+lastDay+" (XM broker dates)",
+    trades.length+" closed · "+wins+" wins · "+(trades.length?(100*wins/trades.length).toFixed(1)+"% wins":"no closed trades")+" · "+net.toFixed(2)+"R net · "+drawdown.toFixed(2)+"R max closed-trade drawdown",
+    "Historical XM spread included. Commission, slippage and financing excluded. Same-bar ties use the stop first.",
+    ...trades.map(t=>t.entered.slice(0,16)+" "+(t.side===1?"long":"short")+" "+t.entry.toFixed(2)+" · stop "+t.stop.toFixed(2)+" · target "+t.target.toFixed(2)+" · exit "+t.exit.toFixed(2)+" on "+t.exited.slice(0,16)+" · "+t.R.toFixed(2)+"R"),
+    open?"Open at cutoff: "+open.entered.slice(0,16)+" · entry "+open.entry.toFixed(2)+" · stop "+open.stop.toFixed(2)+" · target "+open.target.toFixed(2):"Flat at cutoff."].join("\n");
+}

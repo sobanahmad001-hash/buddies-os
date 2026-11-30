@@ -1,3 +1,4 @@
+import { replayRequest,replayReport } from "@/lib/trading-lab/xm-strategy-replay";
 import { calculateCost } from "@/lib/ai/usage-cost";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -71,6 +72,19 @@ export async function POST(req:NextRequest) {
   const begun=await write("begin",{prompt:input.prompt,context:{...input.context,research:input.research}});
   if(begun.error){const e=dbError(begun.error);return NextResponse.json({error:e.error},{status:e.status});}
   if(begun.data?.message?.metadata?.status!=="pending")return NextResponse.json(begun.data);
+  const replay = replayRequest(input.prompt);
+  if (replay) {
+    let content = replay.help ?? "";
+    if (replay.symbol && replay.start && replay.end) {
+      const rows = await db.from("trading_xm_replay_history").select("timeframe,csv_gzip")
+        .eq("user_id",user.id).eq("symbol",replay.symbol).in("timeframe", replay.daily ? ["D1"] : ["H1","M5"]);
+      if(rows.error)return NextResponse.json({error:"XM history could not be loaded. Retry this request."},{status:503});
+      content=replayReport(replay.symbol,!!replay.daily,replay.start,replay.end,Object.fromEntries((rows.data??[]).map(row=>[row.timeframe,row.csv_gzip])));
+    }
+    const saved=await write("complete",{status:"ready",content});
+    if(saved.error){const e=dbError(saved.error);return NextResponse.json({error:e.error},{status:e.status});}
+    return NextResponse.json(saved.data);
+  }
   // Observation notes are saved user messages. Keep their evidence verbatim.
   const note = /^(?:QA observation|Save observation) (TL-[0-9]+)[.:] +\S/i.exec(input.prompt);
   const lookup = /^(?:look up|retrieve|recall|show)(?: my)?(?: saved)?(?: observation)?\s+(TL-[0-9]+)\b/i.exec(input.prompt.trim());
