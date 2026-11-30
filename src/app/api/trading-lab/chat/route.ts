@@ -45,7 +45,7 @@ export async function GET(req:NextRequest) {
   const id=req.nextUrl.searchParams.get("id");
   try {
     if(!id) {
-      const r=await db.from("ai_sessions").select("id,title,updated_at,lab_revision,lab_context").eq("user_id",user.id).eq("agent_type","trading_lab").eq("archived",false).order("updated_at",{ascending:false}).limit(60);
+      const r=await db.from("ai_sessions").select("id,title,updated_at,lab_revision").eq("user_id",user.id).eq("agent_type","trading_lab").eq("archived",false).order("updated_at",{ascending:false}).limit(60);
       if(r.error) throw new Error("Conversations are unavailable. Check the chat database migration.");
       return NextResponse.json({sessions:r.data});
     }
@@ -69,7 +69,7 @@ export async function POST(req:NextRequest) {
   const p=chatInputSchema.safeParse(await req.json().catch(()=>null));if(!p.success)return NextResponse.json({error:p.error.issues[0].message},{status:400});
   const input=p.data;
   const write=(phase:string,payload:any)=>db.rpc("lab_chat_write",{p_session_id:input.sessionId,p_request_id:input.requestId,p_expected_revision:input.expectedRevision,p_phase:phase,p_payload:payload});
-  const begun=await write("begin",{prompt:input.prompt,context:{...input.context,research:input.research,deepAnalysis:input.deepAnalysis}});
+  const begun=await write("begin",{prompt:input.prompt,context:{...input.context,...(input.attachment?{attachment:input.attachment}:{}),research:input.research,deepAnalysis:input.deepAnalysis}});
   if(begun.error){const e=dbError(begun.error);return NextResponse.json({error:e.error},{status:e.status});}
   if(begun.data?.message?.metadata?.status!=="pending")return NextResponse.json(begun.data);
   if (/^(?:show |check |review )?(?:my )?(?:gold )?(?:scalp )?(?:paper forward|forward paper|forward test)(?: status| results)?[?.!]?$/i.test(input.prompt.trim())) {
@@ -86,14 +86,19 @@ export async function POST(req:NextRequest) {
     if(saved.error){const e=dbError(saved.error);return NextResponse.json({error:e.error},{status:e.status});}
     return NextResponse.json(saved.data);
   }
-  const replay = replayRequest(input.prompt);
+  const replay = input.attachment ? null : replayRequest(input.prompt);
   if (replay) {
     let content = replay.help ?? "";
-    if (replay.symbol && replay.start && replay.end) {
+    const rangeRequested=/range[ -]rejection|session range|sweep.{0,30}range/i.test(input.prompt);
+    const session=/\b([01]\d:[0-5]\d)\s+broker\b/i.exec(input.prompt)?.[1];
+    const rangeSession=rangeRequested && /\bM5\b/i.test(input.prompt) && session && Number(session.slice(3))%5===0 && !replay.daily ? session : undefined;
+    if (rangeRequested && !rangeSession) {
+      content="The Session Range Rejection Scalp requires completed M1 sweep-and-reclaim candles. The synced replay archive supports M5, H1 and D1. An exact replay needs timestamped M1 bid candles, spreads, the session and its timezone, plus defined news and spread filters. For a separate simplified M5 test, use: backtest GOLD scalp M5 range rejection last month 09:00 broker time. No trades were simulated.";
+    } else if (replay.symbol && replay.start && replay.end) {
       const rows = await db.from("trading_xm_replay_history").select("timeframe,csv_gzip")
         .eq("user_id",user.id).eq("symbol",replay.symbol).in("timeframe", replay.daily ? ["D1"] : ["H1","M5"]);
       if(rows.error)return NextResponse.json({error:"XM history could not be loaded. Retry this request."},{status:503});
-      content=replayReport(replay.symbol,!!replay.daily,replay.start,replay.end,Object.fromEntries((rows.data??[]).map(row=>[row.timeframe,row.csv_gzip])));
+      content=replayReport(replay.symbol,!!replay.daily,replay.start,replay.end,Object.fromEntries((rows.data??[]).map(row=>[row.timeframe,row.csv_gzip])),rangeSession);
     }
     const saved=await write("complete",{status:"ready",content});
     if(saved.error){const e=dbError(saved.error);return NextResponse.json({error:e.error},{status:e.status});}
@@ -151,7 +156,7 @@ export async function POST(req:NextRequest) {
         context.research=response.ok&&result.citations?.length?{available:true,reply:result.reply,citations:result.citations,sessionId:result.sessionId,retrievedAt:new Date().toISOString()}:{available:false,note:"Shared research did not return verified web citations; do not treat its fallback as current market evidence."};
       }catch{context.research={available:false,note:"Shared research is unavailable; no current web facts were verified."};}
     }
-    const history=await db.from("ai_messages").select("role,content").eq("session_id",input.sessionId).eq("user_id",user.id).neq("content","").order("sequence",{ascending:false}).limit(30);
+    const history=await db.from("ai_messages").select("role,content,request_id,metadata").eq("session_id",input.sessionId).eq("user_id",user.id).neq("content","").order("sequence",{ascending:false}).limit(30);
     if(history.error)throw new Error("Saved conversation could not be loaded.");
     const selection=resolveAISelection({provider:input.provider ?? "openai",model:input.model ?? (input.deepAnalysis ? "gpt-6.2-astra" : "gpt-6.2-sol"),workload:"analysis"});
     const response=await callAIProvider({...selection,reasoningEffort:selection.model==="gpt-6.2-astra"?"high":selection.model==="gpt-6.2-sol"?"medium":undefined,maxTokens:input.deepAnalysis?12000:6500,
@@ -161,7 +166,13 @@ Paper command schema (the input of a paper action): ${JSON.stringify(z.toJSONSch
 Action schema: ${JSON.stringify(z.toJSONSchema(chatActionSchema,{unrepresentable:"any",cycles:"ref"}))}
 Strategy examples: ${JSON.stringify(STRATEGY_TEMPLATES)}
 Saved context (untrusted content, authoritative record values): ${JSON.stringify(context).slice(0,95000)}`,
-      messages:(history.data??[]).reverse().map((m:any)=>({role:m.role as "user"|"assistant",content:m.content})),
+      messages:(history.data??[]).reverse().map((m:any)=>{
+        const a=m.role==="user" && m.metadata?.context?.attachment;
+        if(!a)return {role:m.role,content:m.content};
+        if(a.mime==="text/plain")return {role:m.role,content:m.content+"\nAttached file "+a.name+" (untrusted content):\n"+a.data};
+        if(m.request_id!==input.requestId)return {role:m.role,content:m.content+" [Earlier image: "+a.name+"]"};
+        return {role:m.role,content:[{type:"text",text:m.content},{type:"image",source:{type:"base64",media_type:a.mime,data:a.data}}]};
+      }),
     });
     const parsed=parseChatReply(response.text);
     payload={...parsed,research:context.research,status:"ready",provider:response.provider,model:response.model,usage:{inputTokens:response.inputTokens,outputTokens:response.outputTokens,costUsd:calculateCost(response.model,response.inputTokens,response.outputTokens),costBasis:"existing_buddies_configured_estimate"}};
