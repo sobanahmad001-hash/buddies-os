@@ -2,7 +2,7 @@ import { gunzipSync } from "node:zlib";
 import { structurePillar } from "./engine";
 import { xmHourlyContext } from "./xm-hourly";
 
-type Bar = {time:string;epoch:number;open:number;high:number;low:number;close:number;spread:number;volume:number};
+type Bar = {time:string;epoch:number;open:number;high:number;low:number;close:number;spread:number;openingSpread?:number;forming?:boolean;volume:number};
 type Position = {symbol:string;family:string;side:number;entered:string;entry:number;stop:number;target:number;risk:number};
 type Closed = Position & {exited:string;exit:number;R:number};
 
@@ -47,7 +47,7 @@ export function simulate(symbol: string,daily: boolean,h: Bar[],bars: Bar[],star
       }
       for(const {d,price} of found){
         if(!ctx.regime.startsWith(d===1?'Uptrend':'Downtrend'))continue;
-        const entry=b.open+(d===1?b.spread:0),stop=price+(d===-1?sig.spread:0),risk=d*(entry-stop);
+        const entry=b.open+(d===1?(b.openingSpread??b.spread):0),stop=price+(d===-1?sig.spread:0),risk=d*(entry-stop);
         if(risk<=0)continue;
         const levels=ctx.levels.map(l=>l.price+(d===-1?sig.spread:0)).filter(x=>d*(x-entry)>0).sort((a,z)=>d*(a-z));
         if(!levels.length||(!daily&&d*(levels[0]-entry)<2*risk))continue;
@@ -56,14 +56,14 @@ export function simulate(symbol: string,daily: boolean,h: Bar[],bars: Bar[],star
     }
     if(!position)continue;
     const {side:d,entry,stop,target,risk}=position;
-    const adjustment=d===-1?b.spread:0, open=b.open+adjustment;
+    const adjustment=d===-1?b.spread:0, open=b.open+(d===-1?(b.openingSpread??b.spread):0);
     const adverse=(d===1?b.low:b.high)+adjustment, favorable=(d===1?b.high:b.low)+adjustment;
     let exit;
     if(!daily && b.time.slice(0,10)!==position.entered.slice(0,10))exit=open;
     else if(d*(open-stop)<=0 || d*(open-target)>=0)exit=open;
     else if(d*(adverse-stop)<=0)exit=stop;
     else if(d*(favorable-target)>=0)exit=target;
-    else if(!daily && b.time.slice(11,16)>='23:50')exit=b.close+adjustment;
+    else if(!daily && !b.forming && b.time.slice(11,16)>='23:50')exit=b.close+adjustment;
     if(exit!==undefined){trades.push({...position,exited:b.time,exit,R:d*(exit-entry)/risk});position=null;}
   }
   return {trades,open:position};

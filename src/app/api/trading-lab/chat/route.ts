@@ -72,6 +72,20 @@ export async function POST(req:NextRequest) {
   const begun=await write("begin",{prompt:input.prompt,context:{...input.context,research:input.research}});
   if(begun.error){const e=dbError(begun.error);return NextResponse.json({error:e.error},{status:e.status});}
   if(begun.data?.message?.metadata?.status!=="pending")return NextResponse.json(begun.data);
+  if (/^(?:show |check |review )?(?:my )?(?:gold )?(?:scalp )?(?:paper forward|forward paper|forward test)(?: status| results)?[?.!]?$/i.test(input.prompt.trim())) {
+    const row=await db.from("trading_xm_forward").select("snapshot,received_at").eq("user_id",user.id).maybeSingle();
+    if(row.error)return NextResponse.json({error:"Paper run could not be loaded."},{status:503});
+    const s=row.data?.snapshot;
+    const content=s?["GOLD scalp · 1:2 · paper forward test",
+      "Started "+s.start.slice(0,16)+" XM · latest bar "+s.asOf.slice(0,16)+" XM · desktop report "+row.data?.received_at,
+      s.closed+" closed · "+s.wins+" wins · "+s.net.toFixed(2)+"R net · "+s.drawdown.toFixed(2)+"R max closed-trade drawdown",
+      s.open?"Open paper position: "+(s.open.side===1?"long":"short")+" at "+s.open.entry+" · stop "+s.open.stop+" · target "+s.open.target:"Flat. Waiting for a qualifying pullback.",
+      ...s.recent.map((t:{entered:string;side:number;entry:number;exit:number;R:number})=>t.entered.slice(0,16)+" XM · "+(t.side===1?"long":"short")+" "+t.entry+" → "+t.exit+" · "+t.R.toFixed(2)+"R"),
+      "XM bar spreads included. Commission, slippage and financing excluded."].join("\n"):"No GOLD paper run has reported yet.";
+    const saved=await write("complete",{status:"ready",content});
+    if(saved.error){const e=dbError(saved.error);return NextResponse.json({error:e.error},{status:e.status});}
+    return NextResponse.json(saved.data);
+  }
   const replay = replayRequest(input.prompt);
   if (replay) {
     let content = replay.help ?? "";
