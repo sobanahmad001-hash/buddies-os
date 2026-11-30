@@ -10,7 +10,7 @@ import { experimentMetrics } from "@/lib/trading-lab/experiment-metrics";
 import { resolveAISelection } from "@/lib/ai/config";
 import { callAIProvider, describeAIError } from "@/lib/ai/providers";
 import { STRATEGY_TEMPLATES } from "@/lib/trading-lab/templates";
-import { paperMetrics } from "@/lib/trading-lab/paper-engine";
+import { paperMetrics, stablePaperId } from "@/lib/trading-lab/paper-engine";
 import { paperCommandSchema,strategyCapabilities } from "@/lib/trading-lab/paper-contracts";
 import { chatActionSchema } from "@/lib/trading-lab/chat";
 export const maxDuration = 60;
@@ -73,6 +73,38 @@ export async function POST(req:NextRequest) {
   const begun=await write("begin",{prompt:input.prompt,context:{...input.context,...(input.attachment?{attachment:input.attachment}:{}),research:input.research,deepAnalysis:input.deepAnalysis}});
   if(begun.error){const e=dbError(begun.error);return NextResponse.json({error:e.error},{status:e.status});}
   if(begun.data?.message?.metadata?.status!=="pending")return NextResponse.json(begun.data);
+  const entryCheck=/\b(entry check|check (?:my |the )?entry|should (?:i|we) (?:enter|trade|buy|sell|get in(?:to)?(?: the)? market)|can (?:i|we) enter|enter (?:the market )?now|entry readiness)\b/i.test(input.prompt);
+  if(entryCheck && !input.attachment){
+    let content="WAIT — Choose the paper run for your agreed strategy under Entry strategy, then check again. Unchecked conditions and profit odds are unknown.";
+    if(input.context.paperRunId){
+      const row=await db.from("trading_paper_runs").select("id,name,mode,status,state,strategy_version_id,experiment_id,config").eq("user_id",user.id).eq("id",input.context.paperRunId).maybeSingle();
+      if(row.error)return NextResponse.json({error:"Strategy evaluation unavailable. Retry this check."},{status:503});
+      const run=row.data;
+      if(run && (!input.context.strategyVersionId||input.context.strategyVersionId===run.strategy_version_id) && (!input.context.experimentId||input.context.experimentId===run.experiment_id)){
+        const state=run.state, evaluation=state.lastEvaluation;
+        const age=Date.now()-Date.parse(evaluation?.at);
+        const fresh=run.mode==="rules" && run.status==="running" && age>=0 && age<60000 && !state.lastError;
+        const details:string[]=[];
+        let ready="";
+        for(const side of evaluation?.evaluations??[]){
+          const checks=Object.values(side.checks??{}) as {status:string;evidence:string}[];
+          const count=(status:string)=>checks.filter(c=>c.status===status).length;
+          details.push(side.direction+": "+count("pass")+" met, "+count("fail")+" unmet, "+count("unknown")+" unverified.",...checks.map(c=>c.status+" — "+c.evidence));
+          const id=stablePaperId(run.id+":"+evaluation.at+":"+side.direction);
+          const order=state.orders.find((o:any)=>o.id===id && o.status==="pending" && o.initiator==="rules" && Date.parse(o.expiresAt)>Date.now());
+          if(fresh && side.status==="pass" && checks.length && order)ready=side.direction+" setup qualified at the last close. Modeled entry "+order.entry+", stop "+order.stop+", target "+order.target+".";
+        }
+        const m=paperMetrics(state);
+        content=[ready?"SETUP QUALIFIED — "+ready:"WAIT — "+(!fresh?"No current forward evaluation from the last minute.":"No actionable pending setup under this version’s rules and risk limits."),
+          run.name+" · version "+run.strategy_version_id+" · evaluated "+(evaluation?.at??"never"),
+          ...(details.length?details:["Condition counts unavailable until the engine evaluates this strategy."]),
+          "This run: "+m.wins+" wins / "+m.closed+" closed paper trades"+(m.winRate===null?"":" ("+m.winRate.toFixed(1)+"%)")+". Probability of profit for entering now: unknown. Entries taken with unmet rules require a separate test."].join("\n");
+      }
+    }
+    const saved=await write("complete",{status:"ready",content});
+    if(saved.error){const e=dbError(saved.error);return NextResponse.json({error:e.error},{status:e.status});}
+    return NextResponse.json(saved.data);
+  }
   if (/^(?:show |check |review )?(?:my )?(?:gold )?(?:scalp )?(?:paper forward|forward paper|forward test)(?: status| results)?[?.!]?$/i.test(input.prompt.trim())) {
     const row=await db.from("trading_xm_forward").select("snapshot,received_at").eq("user_id",user.id).maybeSingle();
     if(row.error)return NextResponse.json({error:"Paper run could not be loaded."},{status:503});
