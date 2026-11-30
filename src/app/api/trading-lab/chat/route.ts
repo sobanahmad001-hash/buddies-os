@@ -129,7 +129,19 @@ export async function POST(req:NextRequest) {
   }
   let payload:any;
   try {
-    const context:any=await contextFor(db,user.id,input.context);
+    const evidence:Record<string,unknown>={};
+    if (/\b(market|wyckoff|structure|levels?|hourly|candles?)\b/i.test(input.prompt)){
+      try {
+        const {getLabSnapshot}=await import("@/lib/trading-lab/market-data");
+        const m=await getLabSnapshot(user.id,"XAU/USD",false,"1h");
+        evidence.goldHourly={symbol:m.symbol,source:m.source,asOf:m.asOf,verifiedUtc:m.verifiedUtc,demo:m.demo,quality:m.dataQuality,close:m.currentPrice,structure:m.xmHourly,technical:m.technical,volume:m.volume};
+      } catch {evidence.goldHourly={unavailable:true};}
+    }
+    if (/\b(fills?|executions?|journal|broker trades)\b/i.test(input.prompt)){
+      const fills=await db.from("trading_xm_fills").select("symbol,time_msc,side,entry_kind,lots,price,commission,fee,swap,profit,currency").eq("user_id",user.id).order("time_msc",{ascending:false}).limit(40);
+      evidence.xmExecutions=fills.error?{unavailable:true}:{latestFills:fills.data,limit:40,note:"Executions can be partial fills. These rows alone do not establish complete round trips or all-time performance."};
+    }
+    const context:any={evidence,...await contextFor(db,user.id,input.context)};
     context.research={available:false,note:"No fresh web research requested; current external facts are unverified."};
     if(input.research){
       try{const handler=(await import("@/app/api/research/chat/route")).POST;
