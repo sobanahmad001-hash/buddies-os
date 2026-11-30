@@ -76,7 +76,22 @@ export async function POST(req:NextRequest) {
   const entryCheck=/\b(entry check|check (?:my |the )?entry|should (?:i|we) (?:enter|trade|buy|sell|get in(?:to)?(?: the)? market)|can (?:i|we) enter|enter (?:the market )?now|entry readiness)\b/i.test(input.prompt);
   if(entryCheck && !input.attachment){
     let content="WAIT — Choose the paper run for your agreed strategy under Entry strategy, then check again. Unchecked conditions and profit odds are unknown.";
-    if(input.context.paperRunId){
+    if(input.context.xmGoldScalp){
+      const row=await db.from("trading_xm_forward").select("snapshot,received_at").eq("user_id",user.id).maybeSingle();
+      if(row.error)return NextResponse.json({error:"XM forward report unavailable."},{status:503});
+      const s=row.data?.snapshot, report=s?.checklist;
+      content="WAIT — XM GOLD scalp. Waiting for the desktop sender checklist. All entry rules are unverified.";
+      if(report?.checks?.length){
+        const age=Date.now()-Date.parse(row.data!.received_at);
+        const stale=!(age>=0 && age<90000);
+        const counts=(status:string)=>report.checks.filter((c:any)=>c.status===status).length;
+        content=[stale?"WAIT — stale desktop report.":"XM GOLD scalp · "+(s.open?.entered===s.asOf?"Paper entry triggered at this bar open.":s.open?"WAIT — existing paper position.":"WAIT — no new paper entry."),
+          "Signal M5 candle open "+report.signalOpen.slice(0,19)+" XM broker time; evaluated at "+s.asOf.slice(0,19)+" XM. Desktop received "+row.data!.received_at+".",
+          counts("pass")+" passed, "+counts("fail")+" failed, "+counts("unknown")+" unknown across both directions at that candle.",
+          ...report.checks.map((c:any)=>c.status.toUpperCase()+" · "+c.rule+" — "+c.evidence),
+          "Forward sample: "+s.wins+" wins / "+s.closed+" closed. Probability of profit now is unknown."].join("\n");
+      }
+    }else if(input.context.paperRunId){
       const row=await db.from("trading_paper_runs").select("id,name,mode,status,state,strategy_version_id,experiment_id,config").eq("user_id",user.id).eq("id",input.context.paperRunId).maybeSingle();
       if(row.error)return NextResponse.json({error:"Strategy evaluation unavailable. Retry this check."},{status:503});
       const run=row.data;

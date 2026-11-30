@@ -9,7 +9,8 @@ const event=z.object({name:z.string().max(300),utc:z.string().datetime(),source:
  url:z.string().url().regex(/^https:\/\//).max(1200).optional(),kind:z.string().max(40).optional(),values:z.object({actual:z.string().max(60),forecast:z.string().max(60),previous:z.string().max(60),surprise:z.string().max(60).optional()}).optional(),status:z.string().max(120),before:window.nullable(),after:window.nullable(),reaction:z.string().max(120)});
 const calendar=z.object({asOf:z.string().datetime(),offsetHours:z.number().int().nullable(),unavailable:z.array(z.string().max(120)).max(12).optional(),events:z.array(event).max(300)});
 const trade=z.object({symbol:z.literal("GOLD"),family:z.literal("Scalp"),side:z.union([z.literal(1),z.literal(-1)]),entered:z.string().datetime(),entry:z.number().positive(),stop:z.number().positive(),target:z.number().positive(),risk:z.number().positive()});
-const forward=z.object({start:z.string().datetime(),asOf:z.string().datetime(),closed:z.number().int().nonnegative(),wins:z.number().int().nonnegative(),net:z.number(),drawdown:z.number().nonnegative(),open:trade.nullable(),recent:z.array(trade.extend({exit:z.number(),exited:z.string().datetime(),R:z.number()})).max(25)});
+const checklist=z.object({signalOpen:z.string().datetime(),checks:z.array(z.object({rule:z.string().max(100),status:z.enum(["pass","fail","unknown"]),evidence:z.string().max(400)})).min(1).max(32)});
+const forward=z.object({checklist:checklist.optional(),start:z.string().datetime(),asOf:z.string().datetime(),closed:z.number().int().nonnegative(),wins:z.number().int().nonnegative(),net:z.number(),drawdown:z.number().nonnegative(),open:trade.nullable(),recent:z.array(trade.extend({exit:z.number(),exited:z.string().datetime(),R:z.number()})).max(25)});
 Deno.serve(async req=>{
  if(req.method!=="POST")return new Response(null,{status:405});
  const token=req.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
