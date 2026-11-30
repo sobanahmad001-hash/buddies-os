@@ -23,6 +23,7 @@ export function simulate(symbol: string,daily: boolean,h: Bar[],bars: Bar[],star
   let position: Position | null=null, lastContext=-1,j=0;
   const previous: Record<number,number|null>={1:null,'-1':null};
   let ctx: {regime:string;levels:{price:number}[]}={regime:'',levels:[]};
+  const checks:{rule:string;status:"pass"|"fail"|"unknown";evidence:string}[]=[];
   const sample=start;
   for(let i=5;i<bars.length;i++){
     const b=bars[i],sig=bars[i-1];
@@ -31,11 +32,30 @@ export function simulate(symbol: string,daily: boolean,h: Bar[],bars: Bar[],star
     else while(j+1<h.length && h[j+1].epoch+3600<=b.epoch)j++;
     const p=i-3;
     const found=[];
+    const audit=!daily && i===bars.length-1 && b.forming;
+    const record=(rule:string,value:boolean|null,evidence:string)=>{
+      if(audit)checks.push({rule,status:value===null?"unknown":value?"pass":"fail",evidence});
+    };
+    record("Flat before entry",!position,position?"Existing simulated position":"No open simulated position");
+    record("Forward period",b.time>=sample,"Start "+sample);
+    record("Consecutive M5 bars",sig.epoch+300===b.epoch,"Signal open "+sig.time+"; next open "+b.time);
+    record("H1 warm-up",j>=48,"Completed hourly index "+j);
     for(const d of [1,-1]){
-      if(!pivot(bars,p,d))continue;
+      const side=d===1?"Long":"Short", isPivot=pivot(bars,p,d);
+      const point=d===1?bars[p].low:bars[p].high, prior=previous[d];
+      const trigger=d===1?bars[i-2].high:bars[i-2].low;
+      record(side+" confirmed pivot",isPivot,"Candidate "+point+" at "+bars[p].time+"; compared with two bars on each side");
+      record(side+" improving swing",isPivot && prior!==null?d*(point-prior)>0:null,"Candidate "+point+"; prior confirmed pivot "+(prior??"unknown"));
+      record(side+" close through trigger",d*(sig.close-trigger)>0,"Close "+sig.close+"; trigger "+trigger);
+      if(!isPivot)continue;
       const price=d===1?bars[p].low:bars[p].high;
       if(previous[d]!==null && d*(price-previous[d]!)>0 && d*(sig.close-(d===1?bars[i-2].high:bars[i-2].low))>0)found.push({d,price});
       previous[d]=price;
+    }
+    if(audit && j>=48){
+      const hist=scope.slice(j-47,j+1);
+      const {regime}=xmHourlyContext([...hist.map(x=>({...x,time:x.epoch})),{...hist[0],time:b.epoch}]);
+      for(const d of [1,-1])record((d===1?"Long":"Short")+" H1 alignment",regime.startsWith(d===1?"Uptrend":"Downtrend"),regime+"; H1 open "+hist.at(-1)!.time);
     }
     if(!position && found.length && b.time>=sample && j>=48 && (daily||sig.epoch+300===b.epoch)){
       if(j!==lastContext){
@@ -48,8 +68,10 @@ export function simulate(symbol: string,daily: boolean,h: Bar[],bars: Bar[],star
       for(const {d,price} of found){
         if(!ctx.regime.startsWith(d===1?'Uptrend':'Downtrend'))continue;
         const entry=b.open+(d===1?(b.openingSpread??b.spread):0),stop=price+(d===-1?sig.spread:0),risk=d*(entry-stop);
+        record((d===1?"Long":"Short")+" positive risk",risk>0,"Entry "+entry+"; stop "+stop);
         if(risk<=0)continue;
         const levels=ctx.levels.map(l=>l.price+(d===-1?sig.spread:0)).filter(x=>d*(x-entry)>0).sort((a,z)=>d*(a-z));
+        record((d===1?"Long":"Short")+" room for 2R",levels.length?d*(levels[0]-entry)>=2*risk:null,"Nearest level "+(levels[0]??"unknown")+"; entry "+entry+"; risk "+risk);
         if(!levels.length||(!daily&&d*(levels[0]-entry)<2*risk))continue;
         position={symbol,family:daily?'Daily':'Scalp',side:d,entered:b.time,entry,stop,target:daily?levels[0]:entry+d*2*risk,risk};break;
       }
@@ -66,7 +88,11 @@ export function simulate(symbol: string,daily: boolean,h: Bar[],bars: Bar[],star
     else if(!daily && !b.forming && b.time.slice(11,16)>='23:50')exit=b.close+adjustment;
     if(exit!==undefined){trades.push({...position,exited:b.time,exit,R:d*(exit-entry)/risk});position=null;}
   }
-  return {trades,open:position};
+  if(checks.length)for(const side of ["Long","Short"])for(const suffix of ["H1 alignment","positive risk","room for 2R"]){
+    const rule=side+" "+suffix;
+    if(!checks.some(c=>c.rule===rule))checks.push({rule,status:"unknown",evidence:"Prerequisite for this check was not met."});
+  }
+  return {trades,open:position,checks};
 }
 
 export function replayRequest(prompt:string,now=new Date()){
