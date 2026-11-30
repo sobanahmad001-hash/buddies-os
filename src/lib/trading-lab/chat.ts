@@ -13,7 +13,7 @@ export const chatContextSchema = z.object({
 export const chatInputSchema = z.object({
   sessionId: z.string().uuid(), requestId: z.string().uuid(),
   expectedRevision: z.number().int().nonnegative(), prompt: z.string().trim().min(1).max(8000),
-  context: chatContextSchema, research: z.boolean().default(false),
+  context: chatContextSchema, research: z.boolean().default(false), deepAnalysis: z.boolean().default(false),
   provider: z.string().max(40).optional(), model: z.string().max(100).optional(),
 }).strict();
 export const chatActionSchema = z.discriminatedUnion("kind", [

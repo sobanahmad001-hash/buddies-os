@@ -19,6 +19,7 @@ export type ProviderCallInput = {
   system: string;
   messages: ProviderMessage[];
   maxTokens?: number;
+  reasoningEffort?: "medium" | "high";
   apiKey?: string;
 };
 
@@ -142,7 +143,7 @@ export async function callAIProvider(input: ProviderCallInput): Promise<Provider
       input: openaiMessages as any,
       max_output_tokens: maxTokens,
       store: false,
-      ...(model.startsWith("gpt-5") ? { reasoning: { effort: "medium" as const } } : {}),
+      ...(input.reasoningEffort || model.startsWith("gpt-5") ? { reasoning: { effort: input.reasoningEffort ?? "medium" } } : {}),
     });
     const text = response.output_text?.trim() || "";
     if (!text) throw new Error(`OpenAI returned an empty response from ${model}.`);

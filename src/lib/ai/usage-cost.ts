@@ -5,6 +5,8 @@ const MODEL_COSTS = {
   'claude-opus-4-1': { input: 15, output: 75 },
   'gpt-4o-mini': { input: 0.15, output: 0.6 },
   'gpt-4o': { input: 2.5, output: 10 },
+  'gpt-6.2-sol': { input: 2, output: 10 },
+  'gpt-6.2-astra': { input: 8, output: 40 },
   'gpt-5.6-luna': { input: 0.2, output: 1.2 },
   'gpt-5.6-terra': { input: 2, output: 12 },
   'gpt-5.6-sol': { input: 4, output: 20 },
