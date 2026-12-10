@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { volumePillar } from "@/lib/trading-lab/engine";
 
+import { trackMarkup } from "@/lib/trading-lab/xm-markup-tracker";
 export const dynamic = "force-dynamic";
 const reply = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -32,7 +33,7 @@ export async function PUT(req: NextRequest) {
   const auth = req.headers.get("authorization") ?? "";
   if (!/^Bearer [0-9a-f]{64}$/.test(auth)) return reply({error:"Invalid sender token"},401);
   const digest = hash(auth.slice(7));
-  const lookup = await table().select("user_id").eq("token_hash",digest).maybeSingle();
+  const lookup = await table().select("user_id,observed_ms,markup_tracker").eq("token_hash",digest).maybeSingle();
   if (lookup.error) return reply({error:"MT5 storage unavailable"},503);
   if (!lookup.data) return reply({error:"Invalid sender token"},401);
   const size = Number(req.headers.get("content-length"));
@@ -41,18 +42,20 @@ export async function PUT(req: NextRequest) {
   if (!parsed.success || parsed.data.observedMs > Date.now()+30000 || parsed.data.observedMs < Date.now()-120000)
     return reply({error:"Invalid or expired MT5 snapshot"},400);
   const {observedMs,bars} = parsed.data;
-  const {error} = await table().update({bars, observed_ms:observedMs, received_at:new Date().toISOString()})
-    .eq("user_id",lookup.data.user_id).eq("token_hash",digest).lt("observed_ms",observedMs);
-  return error ? reply({error:"Snapshot write failed"},503) : reply({ok:true});
+  if (observedMs <= lookup.data.observed_ms) return reply({ok:true});
+  const tracker = trackMarkup(lookup.data.markup_tracker,bars);
+  const {data:written,error} = await table().update({bars, markup_tracker:tracker, observed_ms:observedMs, received_at:new Date().toISOString()})
+    .eq("user_id",lookup.data.user_id).eq("token_hash",digest).eq("observed_ms",lookup.data.observed_ms).select("observed_ms").maybeSingle();
+  return error ? reply({error:"Snapshot write failed"},503) : written ? reply({ok:true}) : reply({error:"Concurrent update; retry"},409);
 }
 export async function GET() {
   const user = await owner();
   if (!user) return reply({error:"Sign in first"},401);
-  const {data,error} = await table().select("received_at,bars").eq("user_id",user.id).maybeSingle();
+  const {data,error} = await table().select("received_at,bars,markup_tracker").eq("user_id",user.id).maybeSingle();
   if (error) return reply({error:"MT5 storage unavailable"},503);
   if (!data?.bars) return reply({receivedAt:null});
   const rows = packet.shape.bars.parse(data.bars);
   // Terminal bar times represent the clock on the XM chart. Preserve that display clock.
   const closed = rows.slice(0,-1).map(b=>({...b,time:new Date(b.time*1000).toISOString().slice(0,19)}));
-  return reply({receivedAt:data.received_at,current:rows.at(-1),lastClosed:closed.at(-1),analysis:volumePillar(closed).summary});
+  return reply({tracker:data.markup_tracker,receivedAt:data.received_at,current:rows.at(-1),lastClosed:closed.at(-1),analysis:volumePillar(closed).summary});
 }
