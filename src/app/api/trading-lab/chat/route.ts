@@ -1,3 +1,4 @@
+import { xmReportTime } from "@/lib/trading-lab/xm-report-time";
 import { citedSources } from "@/lib/trading-lab/cited-sources";
 import { replayRequest,replayReport } from "@/lib/trading-lab/xm-strategy-replay";
 import { calculateCost } from "@/lib/ai/usage-cost";
@@ -27,6 +28,36 @@ async function contextFor(db: any, userId: string, context: z.infer<typeof chatC
     db.from("trading_decisions").select("id,instrument,as_of,data_quality,fundamental,technical,volume_wyckoff,narrative,sources").eq("user_id",userId).not("as_of","is",null).order("as_of",{ascending:false}).limit(3),
   ]);
   for (const result of [versions,experiments,plans,rules]) if(result.error) throw new Error("Saved context could not be verified. Retry before requesting changes.");
+  // The recent lists are bounded. Resolve explicit selections under the same owner.
+  if (context.experimentId && !experiments.data.some((item:any) => item.id === context.experimentId)) {
+    const selected = await db.from("trading_experiments").select("*").eq("user_id",userId)
+      .eq("id",context.experimentId).maybeSingle();
+    if (selected.error || !selected.data) throw new Error("Selected experiment is unavailable.");
+    experiments.data.unshift(selected.data);
+  }
+  const selectedVersion = context.strategyVersionId;
+  const matchesSelection = (item:any) =>
+    (!context.strategyId || item.id === context.strategyId) &&
+    (!selectedVersion || item.trading_strategy_versions?.some((version:any) => version.id === selectedVersion));
+  if (context.strategyId || selectedVersion) {
+    let selected = versions.data.find(matchesSelection);
+    if (!selected) {
+      let query = db.from("trading_strategies")
+        .select("id,name,trading_strategy_versions!inner(id,version,definition,change_note)").eq("user_id",userId);
+      if (context.strategyId) query = query.eq("id",context.strategyId);
+      if (selectedVersion) query = query.eq("trading_strategy_versions.id",selectedVersion);
+      const result = await query.maybeSingle();
+      if (result.error || !result.data || !matchesSelection(result.data)) throw new Error("Selected strategy or version is unavailable.");
+      selected = result.data;
+    }
+    versions.data = [selected, ...versions.data.filter((item:any) => item.id !== selected.id)];
+  }
+  if (context.paperRunId && !paper.error && !paper.data.some((item:any) => item.id === context.paperRunId)) {
+    const selected = await db.from("trading_paper_runs").select("id,name,mode,status,experiment_id,config,state,updated_at")
+      .eq("user_id",userId).eq("id",context.paperRunId).maybeSingle();
+    if (selected.error || !selected.data) throw new Error("Selected paper run is unavailable.");
+    paper.data.unshift(selected.data);
+  }
   const selectedExperiment=experiments.data?.find((e:any)=>e.id===context.experimentId);
   let metrics:unknown=null;
   if(context.experimentId && !selectedExperiment) throw new Error("Selected experiment is unavailable. Reload the workspace.");
@@ -82,11 +113,13 @@ export async function POST(req:NextRequest) {
       const s=row.data?.snapshot, report=s?.checklist;
       content="WAIT — XM GOLD scalp. Waiting for the desktop sender checklist. All entry rules are unverified.";
       if(report?.checks?.length){
-        const age=Date.now()-Date.parse(row.data!.received_at);
-        const stale=!(age>=0 && age<90000);
+        const calibration = await db.from("trading_xm_calendar").select("snapshot").eq("user_id",user.id).maybeSingle();
+        const timing = xmReportTime(row.data!.received_at, report.signalOpen, s.asOf,
+          calibration.error ? null : calibration.data?.snapshot);
         const counts=(status:string)=>report.checks.filter((c:any)=>c.status===status).length;
-        content=[stale?"WAIT — stale desktop report.":"XM GOLD scalp · "+(s.open?.entered===s.asOf?"Paper entry triggered at this bar open.":s.open?"WAIT — existing paper position.":"WAIT — no new paper entry."),
-          "Signal M5 candle open "+report.signalOpen.slice(0,19)+" XM broker time; evaluated at "+s.asOf.slice(0,19)+" XM. Desktop received "+row.data!.received_at+".",
+        content=[timing.reason ? "WAIT — " + timing.reason :"XM GOLD scalp · "+(s.open?.entered===s.asOf?"Paper entry triggered at this bar open.":s.open?"WAIT — existing paper position.":"WAIT — no new paper entry."),
+          "Signal M5 open "+report.signalOpen.slice(0,19)+" XM broker time. Close (UTC): "+(timing.closedAt ?? "unverified")+".",
+          "Desktop received "+row.data!.received_at+". Evaluator run time unavailable.",
           counts("pass")+" passed, "+counts("fail")+" failed, "+counts("unknown")+" unknown across both directions at that candle.",
           ...report.checks.map((c:any)=>c.status.toUpperCase()+" · "+c.rule+" — "+c.evidence),
           "Forward sample: "+s.wins+" wins / "+s.closed+" closed. Probability of profit now is unknown."].join("\n");
@@ -204,7 +237,7 @@ export async function POST(req:NextRequest) {
         const events=snap.events.filter((e:any)=>e && ((gold && e.symbol==="GOLD")||(eth && e.symbol==="ETHUSD")) && Number.isFinite(Date.parse(e.utc)));
         const recent=events.filter((e:any)=>Date.parse(e.utc)<=now).sort((a:any,b:any)=>Date.parse(b.utc)-Date.parse(a.utc));
         const upcoming=events.filter((e:any)=>Date.parse(e.utc)>now).sort((a:any,b:any)=>Date.parse(a.utc)-Date.parse(b.utc));
-        evidence.calendar={asOf:snap.asOf,offsetHours:snap.offsetHours,missingSources:snap.unavailable,recent:recent.slice(0,24),upcoming:upcoming.slice(0,12)};
+        evidence.calendar={coverage:"Partial. Missing events cannot establish a clear trading window.",asOf:snap.asOf,offsetHours:snap.offsetHours,missingSources:snap.unavailable,recent:recent.slice(0,24),upcoming:upcoming.slice(0,12)};
       }
     }
     if (/\b(fills?|executions?|journal|account|performance|broker trades)\b/i.test(input.prompt)){

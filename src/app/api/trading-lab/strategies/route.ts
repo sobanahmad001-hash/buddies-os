@@ -25,19 +25,36 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     if (body.action === "backtest") {
       let template: any = STRATEGY_TEMPLATES[body.templateId] ?? null;
-      let customStrategy = false;
+      let versionId: string | null = null;
       if (body.strategyId) {
-        const { data, error } = await supabase.from("trading_strategy_versions").select("definition,version").eq("user_id", user.id).eq("strategy_id", body.strategyId).order("version", { ascending: false }).limit(1).single();
+        const { data, error } = await supabase.from("trading_strategy_versions").select("id,definition,version").eq("user_id", user.id).eq("strategy_id", body.strategyId).order("version", { ascending: false }).limit(1).single();
         if (error) throw error;
         template = data.definition;
-        customStrategy = true;
+        versionId = data.id;
       }
-      if (!template) template = STRATEGY_TEMPLATES.swing;
-      const snapshot = await getLabSnapshot(user.id, body.symbol ?? "XAU/USD", true);
+      if (!body.templateId && !body.strategyId) template = STRATEGY_TEMPLATES.swing;
+      if (!template?.timeframes) return NextResponse.json({ error: "Select an available strategy." }, { status: 400 });
+      const intervals = new Set<string>();
+      function collectIntervals(group: { conditions: any[] }) {
+        for (const rule of group.conditions) {
+          if (rule.conditions) collectIntervals(rule);
+          else intervals.add(rule.timeframe ?? template.timeframes.setup);
+        }
+      }
+      const groups = template.direction === "both" ? [template.longEntry, template.shortEntry] : [template.entry];
+      if (groups.some(group => !group?.conditions?.length)) {
+        return NextResponse.json({ error: "Complete the strategy entry rules before replay." }, { status: 400 });
+      }
+      groups.forEach(collectIntervals);
+      const [interval] = Array.from(intervals);
+      if (intervals.size !== 1 || !["1min","5min","15min","1h","4h","1day"].includes(interval)) {
+        return NextResponse.json({ error: "This exploratory replay requires one supported entry timeframe." }, { status: 400 });
+      }
+      const snapshot = await getLabSnapshot(user.id, body.symbol ?? "XAU/USD", true, interval);
       const riskPct = Number(body.riskPct ?? template.sizing.value);
       const progressive = body.ladderPreset === "controlled" ? { multiplier: 1.5, maxIncreases: 2 } : undefined;
-      const result = runBacktest(snapshot.candles, { initialCapital: Number(body.initialCapital ?? 1000), riskPct, stopAtr: Number(template.exit.stopValue ?? 1.5), rewardRisk: Number(template.exit.targetValue ?? 2), commission: Number(body.commission ?? template.execution?.commission ?? 0), slippage: Number(body.slippage ?? template.execution?.slippage ?? .1), entryMode: template.entryMode, strategy: customStrategy ? template : undefined, progressive });
-      return NextResponse.json({ result, dataset: { source: snapshot.source, demo: snapshot.demo, symbol: snapshot.symbol, asOf: snapshot.asOf }, strategy: template });
+      const result = runBacktest(snapshot.candles, { initialCapital: Number(body.initialCapital ?? 1000), riskPct, stopAtr: Number(template.exit.stopValue ?? 1.5), rewardRisk: Number(template.exit.targetValue ?? 2), commission: Number(body.commission ?? template.execution?.commission ?? 0), slippage: Number(body.slippage ?? template.execution?.slippage ?? .1), strategy: template, progressive });
+      return NextResponse.json({ result, versionId, evaluator: "exploratory-single-position-v2", dataset: { interval, source: snapshot.source, demo: snapshot.demo, symbol: snapshot.symbol, asOf: snapshot.asOf }, strategy: template });
     }
     if (body.action === "save") {
       const parsed = validateStrategyVersion(body.definition);
