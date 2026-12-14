@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useRef } from "react";
 import { Activity, Bot, Cable, ChevronRight, FlaskConical, LineChart, Loader2, RefreshCw, Save, ShieldCheck, WalletCards } from "lucide-react";
+import PhonePush from "./PhonePush";
 import LabChat from "./LabChat";
 import StrategyWorkspace from "./StrategyWorkspace";
 import PaperDesk from "./PaperDesk";
@@ -116,6 +117,7 @@ export default function TradingLabDashboard() {
       </div>}
       <button onClick={() => void load()} className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-accent"><RefreshCw size={13}/> Refresh</button></div></div></header>}
     {notice && <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-500">{notice}</div>}
+    <PhonePush/>
     <nav aria-label="Trading Lab sections" className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface p-1">
       {workspaces.map(group=><button key={group.label} aria-pressed={workspace===group} onClick={()=>setTab(group.views[0])} className={`rounded-lg px-2 py-3 text-sm font-semibold ${workspace===group?"bg-accent text-white":"text-muted hover:bg-surface-subtle"}`}>{group.label}</button>)}
     </nav>
