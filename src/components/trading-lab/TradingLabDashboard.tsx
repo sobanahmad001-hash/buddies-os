@@ -131,7 +131,7 @@ export default function TradingLabDashboard() {
     {(tab==="Strategy"||tab==="Implementation")&&<StrategyWorkspace strategies={strategies?.strategies??[]} versionId={context.strategyVersionId} implementation={tab==="Implementation"} onSaved={refreshRecords}/>}
     {tab==="Paper Desk"&&<PaperDesk key={`paper-${recordRevision}`} context={context} onContext={setContext} onSaved={async()=>{}}/>}
     {tab==="Results & Learning"&&<><SelectedExperimentResults key={`analysis-${recordRevision}`} id={context.experimentId}/><PaperDesk key={`results-${recordRevision}`} context={context} onContext={setContext} resultsOnly onSaved={async()=>{}}/><ManualTrades key={`reviews-${recordRevision}`} reviewsOnly/></>}
-    {tab === "Experiment" && <ExperimentWorkspace key={`experiment-${recordRevision}-${context.experimentId??"new"}`} selectedId={context.experimentId??""} onSelected={id=>setContext(c=>({...c,experimentId:id||null}))} strategies={strategies?.strategies ?? []} onStrategiesSaved={refreshRecords} onExecute={() => setTab("Real Trades")}/>}
+    {tab === "Experiment" && <ExperimentWorkspace key={`experiment-${recordRevision}-${context.experimentId??"new"}`} selectedId={context.experimentId??""} onSelected={id=>setContext(c=>({...c,experimentId:id||null}))} strategies={strategies?.strategies ?? []} onStrategiesSaved={refreshRecords}/>}
     {tab === "Real Trades" && <XmRecords view="journal"/>}
 
 
