@@ -118,7 +118,8 @@ export async function POST(req:NextRequest) {
           calibration.error ? null : calibration.data?.snapshot);
         const counts=(status:string)=>report.checks.filter((c:any)=>c.status===status).length;
         content=[timing.reason ? "WAIT — " + timing.reason :"XM GOLD scalp · "+(s.open?.entered===s.asOf?"Paper entry triggered at this bar open.":s.open?"WAIT — existing paper position.":"WAIT — no new paper entry."),
-          "Signal M5 candle open "+report.signalOpen.slice(0,19)+" XM broker time; evaluated at "+s.asOf.slice(0,19)+" XM. Desktop received "+row.data!.received_at+".",
+          "Signal M5 open "+report.signalOpen.slice(0,19)+" XM broker time. Close (UTC): "+(timing.closedAt ?? "unverified")+".",
+          "Desktop received "+row.data!.received_at+". Evaluator run time unavailable.",
           counts("pass")+" passed, "+counts("fail")+" failed, "+counts("unknown")+" unknown across both directions at that candle.",
           ...report.checks.map((c:any)=>c.status.toUpperCase()+" · "+c.rule+" — "+c.evidence),
           "Forward sample: "+s.wins+" wins / "+s.closed+" closed. Probability of profit now is unknown."].join("\n");
