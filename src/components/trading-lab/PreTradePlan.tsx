@@ -9,7 +9,7 @@ type SavedPlan = { id: string; buddies_decision_id: string; locked_at: string; p
 const localTime = (time: number) => new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 const field = "mt-1 w-full rounded-lg border border-line bg-canvas p-2.5 text-sm text-ink";
 
-export default function PreTradePlan({ strategies, onSaved, experiment }: { strategies: SavedStrategy[]; onSaved: () => void; experiment?: { id: string; strategy_version_id: string; protocol: Record<string, any> } }) {
+export default function PreTradePlan({ strategies, onSaved, experiment }: { strategies: SavedStrategy[]; onSaved: (planId: string) => void; experiment?: { id: string; strategy_version_id: string; protocol: Record<string, any> } }) {
   const versions = useMemo(() => strategies.flatMap(strategy => (strategy.trading_strategy_versions ?? []).map(version => ({ ...version, name: strategy.name, parsed: validateStrategyVersion(version.definition) }))), [strategies]);
   const [versionId, setVersionId] = useState("");
   const [direction, setDirection] = useState<"long" | "short">("long");
@@ -57,7 +57,7 @@ export default function PreTradePlan({ strategies, onSaved, experiment }: { stra
       const response = await fetch("/api/trading-lab/plans", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...payload, requestId: request.current.id }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.issues?.[0]?.message ?? data.error ?? "Plan was not saved.");
-      setReceipt(data.plan); await loadHistory(); onSaved();
+      setReceipt(data.plan); await loadHistory(); onSaved(data.plan.id);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };

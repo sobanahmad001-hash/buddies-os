@@ -1,17 +1,32 @@
 "use client";
 import { FormEvent, useEffect, useState } from "react";
+import { availableManualPlans } from "@/lib/trading-lab/manual-plans";
 import { behaviorTypes, reviewQuestions } from "@/lib/trading-lab/lifecycle";
 import { buttonClass, Field, formValues, inputClass, labApi, localTime, panelClass, TextField, useRequestIdentity } from "./manual-ui";
 
 const labels: Record<string, string> = { thesis: "Market thesis correct", direction: "Direction correct", entryTiming: "Entry timing correct", confirmation: "Confirmation valid", stopPlacement: "SL placement correct", targetRealistic: "TP realistic", strategyFollowed: "Strategy followed", managementFollowed: "Position management followed the plan" };
-export default function ManualTrades({source,reviewsOnly=false}:{source?:"broker_manual";reviewsOnly?:boolean}) {
+export default function ManualTrades({source, reviewsOnly=false, experimentId, initialPlanId=""}:{
+  source?: "broker_manual";
+  reviewsOnly?: boolean;
+  experimentId?: string;
+  initialPlanId?: string;
+}) {
   const [trades, setTrades] = useState<any[]>([]), [plans, setPlans] = useState<any[]>([]), [rules, setRules] = useState<any[]>([]);
-  const [selected, setSelected] = useState(""), [planId, setPlanId] = useState(""), [events, setEvents] = useState<any[]>([]);
+  const [selected, setSelected] = useState(""), [planId, setPlanId] = useState(initialPlanId), [events, setEvents] = useState<any[]>([]);
   const [kind, setKind] = useState("change_protection"), [busy, setBusy] = useState(false), [message, setMessage] = useState("");
   const identity = useRequestIdentity();
   const trade = trades.find(t => t.id === selected), plan = plans.find(p => p.id === planId);
   const reload = async (id = selected) => {
-    const [data, saved] = await Promise.all([labApi("trades"), labApi("plans")]); setTrades(source?data.trades.filter((t:any)=>t.execution_source!=="paper"):data.trades); setRules(data.rules); setPlans(saved.plans);
+    const [data, saved] = await Promise.all([labApi("trades"), labApi("plans")]);
+    const visibleTrades = data.trades.filter((trade: any) =>
+      (!source || trade.execution_source !== "paper") &&
+      (!experimentId || trade.experiment_id === experimentId)
+    );
+    const eligible = availableManualPlans(saved.plans, data.trades, experimentId);
+    setTrades(visibleTrades);
+    setRules(data.rules);
+    setPlans(eligible);
+    setPlanId(current => eligible.some(plan => plan.id === current) ? current : "");
     if (id) setEvents((await labApi(`trades?tradeId=${encodeURIComponent(id)}`)).events);
   };
   useEffect(() => { void reload().catch(e => setMessage(e.message)); }, []);
@@ -49,7 +64,7 @@ export default function ManualTrades({source,reviewsOnly=false}:{source?:"broker
   };
   return <div className="space-y-4">
     <section className={panelClass}><div className="flex items-center justify-between gap-3"><div><h2 className="text-xl font-bold">Manual execution and review</h2><p className="mt-1 text-sm text-muted">Record what actually happened with your broker. Original plans and event history stay intact.</p></div><button onClick={() => void reload().catch(e => setMessage(e.message))} className="rounded-lg border border-line px-3 py-2 text-sm">Refresh</button></div></section>
-    {!reviewsOnly&&<section className={panelClass}><h3 className="font-semibold">Record an executed plan</h3><label className="mt-3 block text-xs text-muted">Locked pre-trade plan<select value={planId} onChange={e => setPlanId(e.target.value)} className={inputClass}><option value="">Choose a plan</option>{plans.filter(p => !trades.some(t => t.decision_id === p.id && t.execution_source!=="paper")).map(p => <option key={p.id} value={p.id}>{p.plan_snapshot.instrument} · {p.plan_snapshot.direction} · {new Date(p.locked_at).toLocaleString()} · {p.assessment_snapshot.verdict}</option>)}</select></label>
+    {!reviewsOnly&&<section className={panelClass}><h3 className="font-semibold">Record an executed plan</h3><label className="mt-3 block text-xs text-muted">Locked pre-trade plan<select value={planId} onChange={e => setPlanId(e.target.value)} className={inputClass}><option value="">Choose a plan</option>{plans.map(p => <option key={p.id} value={p.id}>{p.plan_snapshot.instrument} · {p.plan_snapshot.direction} · {new Date(p.locked_at).toLocaleString()} · {p.assessment_snapshot.verdict}</option>)}</select></label>
       {plan && <form key={planId} onSubmit={open} className="mt-4"><fieldset disabled={busy} className="space-y-3"><p className="text-sm">Planned entry {plan.plan_snapshot.entry} · SL {plan.plan_snapshot.stopLoss} · TP {plan.plan_snapshot.takeProfit} · {plan.plan_snapshot.quantity} {plan.plan_snapshot.quantityUnit} · risk {plan.plan_snapshot.riskAmount} {plan.plan_snapshot.riskCurrency}</p>
         <p className="text-xs text-muted">Copy actual values from the broker. Execution before this plan was locked or after its expiry is flagged during review. Deviations remain part of the sample.</p>
         <label className="block text-xs text-muted">Actual account type<select name="accountType" required defaultValue="" className={inputClass}><option value="" disabled>Choose live or demo</option><option value="live">Live · real money</option><option value="demo">Demo · simulated money</option></select></label><p className="text-xs text-muted">A trade from a different account type is recorded outside the experiment's sample.</p>

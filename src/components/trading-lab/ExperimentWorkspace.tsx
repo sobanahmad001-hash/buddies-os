@@ -1,13 +1,16 @@
 "use client";
 import { FormEvent, useEffect, useState } from "react";
+import ManualTrades from "./ManualTrades";
 import PreTradePlan from "./PreTradePlan";
 import ManualStrategyEditor from "./ManualStrategyEditor";
 import ExperimentResults from "./ExperimentResults";
 import { buttonClass, Field, formValues, inputClass, labApi, panelClass, TextField, useRequestIdentity } from "./manual-ui";
 
-export default function ExperimentWorkspace({ strategies, onStrategiesSaved, onExecute, selectedId="", onSelected }: { selectedId?:string; onSelected?:(id:string)=>void; strategies: any[]; onStrategiesSaved: () => Promise<void>; onExecute: () => void }) {
+export default function ExperimentWorkspace({ strategies, onStrategiesSaved, selectedId="", onSelected }: { selectedId?:string; onSelected?:(id:string)=>void; strategies: any[]; onStrategiesSaved: () => Promise<void> }) {
   const [experiments, setExperiments] = useState<any[]>([]), [selected, setSelected] = useState(selectedId);
   const [detail, setDetail] = useState<any>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const [lockedPlanId, setLockedPlanId] = useState("");
+  const [recording, setRecording] = useState(false);
   const identity = useRequestIdentity();
   const versions = strategies.flatMap(s => (s.trading_strategy_versions ?? []).map((v: any) => ({ ...v, name: s.name })));
   const reload = async (id = selected) => {
@@ -38,6 +41,15 @@ export default function ExperimentWorkspace({ strategies, onStrategiesSaved, onE
       await labApi("experiments", { action: "observe", input: { ...input, requestId: identity(input) } }); await reload(); form.reset();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
+  if (recording && detail && detail.experiment.id === selected) {
+    return <div className="space-y-4">
+      <button type="button" className={buttonClass} onClick={() => {
+        setRecording(false);
+        void reload().catch(e => setError(e.message));
+      }}>← Back to {detail.experiment.protocol.name}</button>
+      <ManualTrades source="broker_manual" experimentId={selected} initialPlanId={lockedPlanId}/>
+    </div>;
+  }
   return <div className="space-y-4">
     <section className={panelClass}><h2 className="text-xl font-bold">Controlled strategy experiments</h2><p className="mt-2 text-sm text-muted">Define one version, lock a sample, capture plans before execution, then review the evidence. Choose internal paper execution or manual broker recording for each sample.</p>
       <label className="mt-4 block text-xs text-muted">Experiment<select value={selected} onChange={e => setSelected(e.target.value)} className={inputClass}><option value="">Choose an experiment</option>{experiments.map(e => <option key={e.id} value={e.id}>{e.protocol.name} · {e.review_snapshot ? e.review_snapshot.action : "active"}</option>)}</select></label>
@@ -66,8 +78,10 @@ export default function ExperimentWorkspace({ strategies, onStrategiesSaved, onE
     {detail && <>
       <details className={panelClass}><summary className="cursor-pointer font-semibold">Frozen protocol · {detail.experiment.protocol.name}</summary><dl className="mt-3 space-y-3 text-sm">{["hypothesis", "accountType", "session", "timezone", "eligibility", "invalidation", "stopConditions", "reviewCriteria"].map(key => <div key={key}><dt className="font-semibold">{key.replace(/([A-Z])/g, " $1")}</dt><dd className="mt-1 whitespace-pre-wrap text-muted">{detail.experiment.protocol[key]}</dd></div>)}</dl></details>
       {!detail.experiment.review_snapshot && <>
-        <PreTradePlan key={selected} strategies={strategies} experiment={detail.experiment} onSaved={() => { void reload().catch(e => setError(e.message)); }}/>
-        <button type="button" onClick={onExecute} className={buttonClass}>Record manual execution →</button>
+        <PreTradePlan key={selected} strategies={strategies} experiment={detail.experiment} onSaved={id => { setLockedPlanId(id); void reload().catch(e => setError(e.message)); }}/>
+        {detail.experiment.protocol.executionSource !== "paper" && (
+          <button type="button" onClick={() => setRecording(true)} className={buttonClass}>Record manual execution →</button>
+        )}
         <details className={panelClass}><summary className="cursor-pointer font-semibold">Record session coverage and missed setups</summary><p className="mt-2 text-sm text-muted">Log periods actually observed, including those with zero setups. Avoid overlapping time windows. Record missed qualifying setups and reasons here so frequency includes opportunities you did not take.</p>
           <form onSubmit={observe} className="mt-4"><fieldset disabled={busy} className="space-y-3"><div className="grid gap-3 sm:grid-cols-2"><Field name="startedAt" label="Observation started · local time" type="datetime-local"/><Field name="endedAt" label="Observation ended · local time" type="datetime-local"/><Field name="qualifyingSetups" label="All qualifying setups observed" type="number" min={0}/><Field name="takenSetups" label="Qualifying setups you executed" type="number" min={0}/></div><TextField name="notes" label="Coverage source, missed setup details and reasons"/><button className={buttonClass}>Save observation coverage</button></fieldset></form>
           <ul className="mt-3 space-y-2 text-xs text-muted">{detail.observations.map((o: any) => <li key={o.id}>{new Date(o.started_at).toLocaleString()}–{new Date(o.ended_at).toLocaleTimeString()} · {o.qualifying_setups} qualifying, {o.taken_setups} taken · {o.notes}</li>)}</ul>
