@@ -1,4 +1,4 @@
-"""Read hourly XM GOLD quotes from desktop MT5. No trading or account credentials."""
+"""Read multi-timeframe XM GOLD quotes from desktop MT5. No trading or account credentials."""
 import argparse
 import getpass
 import json
@@ -34,6 +34,7 @@ def snapshot():
 
 def poll(token):
     global state
+    sent = None
     while True:
         try:
             if not mt.initialize(TERMINAL, timeout=15000):
@@ -41,10 +42,25 @@ def poll(token):
             packet = snapshot()
             state = {**packet, "error": ""}
             if token:
+                tick = mt.symbol_info_tick("GOLD")
+                slot = int(time.time()) // 300
+                if tick and sent != slot:
+                    offset = round((tick.time - time.time()) / 3600) * 3600
+                    # XM server clock must agree with the latest tick and expected offset.
+                    if offset in (7200, 10800) and -5 <= time.time() + offset - tick.time <= 45:
+                        frames = {}
+                        for name in ("D1", "H4", "H1", "M15", "M5"):
+                            rows = mt.copy_rates_from_pos("GOLD", getattr(mt, "TIMEFRAME_" + name), 1, 2400 if name == "M5" else 180)
+                            if rows is not None and len(rows) >= 24:
+                                frames[name] = [dict(time=int(b["time"])-offset, volume=int(b["tick_volume"]),
+                                    **{k:float(b[k]) for k in ("open","high","low","close")}) for b in rows]
+                        if len(frames)==5 and frames["M5"][-1]["time"] + 300 == slot * 300:
+                            packet["frames"] = frames
                 request = Request(RECEIVER, json.dumps(packet).encode(), method="PUT",
                                   headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
-                with urlopen(request, timeout=8) as response:
-                    response.read()
+                with urlopen(request, timeout=22) as response:
+                    if json.loads(response.read()).get("gold"):
+                        sent = slot
         except Exception as exc:
             state = {**state, "error": str(exc)}
         time.sleep(10)
@@ -87,3 +103,4 @@ if __name__ == "__main__":
     with ThreadingHTTPServer(("127.0.0.1", 18765), LocalView) as server:
         threading.Thread(target=poll, args=(key,), daemon=True).start()
         server.serve_forever()
+

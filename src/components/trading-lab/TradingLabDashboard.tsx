@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useRef } from "react";
 import { Activity, Bot, Cable, ChevronRight, FlaskConical, LineChart, Loader2, RefreshCw, Save, ShieldCheck, WalletCards } from "lucide-react";
+import GoldDesk from "./GoldDesk";
 import PhonePush from "./PhonePush";
 
 import StrategyWorkspace from "./StrategyWorkspace";
@@ -17,12 +18,13 @@ import ManualTrades from "@/components/trading-lab/ManualTrades";
 
 
 type AnyMap = Record<string, any>;
-const tabs = ["Charts & Analysis", "Strategy", "Implementation", "Experiment", "Paper Desk", "Real Trades", "Results & Learning"] as const;
+const tabs = ["Workshop", "Charts & Analysis", "Strategy", "Implementation", "Experiment", "Paper Desk", "Real Trades", "Results & Learning"] as const;
 const supportingTabs = [ "Strategy Library", "Backtest", "Ladder", "Journal", "Connectors"] as const;
 type LabTab = (typeof tabs)[number] | (typeof supportingTabs)[number];
 
 const workspaces: {label:string; views:LabTab[]}[] = [
   
+  {label:"Gold desk",views:["Workshop"]},
   {label:"AI workspace",views:["Strategy","Strategy Library","Backtest","Experiment","Implementation","Paper Desk","Ladder"]},
   {label:"Market",views:["Charts & Analysis","Connectors"]},
   {label:"XM journal",views:["Real Trades","Journal","Results & Learning"]},
@@ -54,7 +56,7 @@ function Pillar({ title, data }: { title: string; data?: AnyMap }) {
 }
 
 export default function TradingLabDashboard() {
-  const [tab, setTab] = useState<LabTab>("Charts & Analysis");
+  const [tab, setTab] = useState<LabTab>("Workshop");
   const [context,setContext]=useState<ChatContext>({strategyId:null,strategyVersionId:null,experimentId:null,paperRunId:null});
   const [experimentList,setExperimentList]=useState<any[]>([]),[recordRevision,setRecordRevision]=useState(0);
   const [market, setMarket] = useState<AnyMap | null>(null), [strategies, setStrategies] = useState<AnyMap | null>(null), [connectors, setConnectors] = useState<any[]>([]);
@@ -117,15 +119,15 @@ export default function TradingLabDashboard() {
       </div>}
       <button onClick={() => void load()} className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-accent"><RefreshCw size={13}/> Refresh</button></div></div></header>}
     {notice && <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-500">{notice}</div>}
-    <PhonePush/>
-    <nav aria-label="Trading Lab sections" className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface p-1">
+    {tab!=="Workshop"&&<PhonePush/>}
+    <nav aria-label="Trading Lab sections" className="grid grid-cols-2 sm:grid-cols-4 gap-1 rounded-xl border border-line bg-surface p-1">
       {workspaces.map(group=><button key={group.label} aria-pressed={workspace===group} onClick={()=>setTab(group.views[0])} className={`rounded-lg px-2 py-3 text-sm font-semibold ${workspace===group?"bg-accent text-white":"text-muted hover:bg-surface-subtle"}`}>{group.label}</button>)}
     </nav>
-    {workspace.label!=="Market" ? <details key={workspace.label} className="rounded-lg border border-line p-3"><summary className="cursor-pointer text-sm">{tab==="Real Trades"?"Journal history and reviews":viewNames[tab]??tab}</summary>
+    {tab==="Workshop"?<GoldDesk snapshot={market} open={setTab}/>:workspace.label!=="Market" ? <details key={workspace.label} className="rounded-lg border border-line p-3"><summary className="cursor-pointer text-sm">{tab==="Real Trades"?"Journal history and reviews":viewNames[tab]??tab}</summary>
       <label className="mt-2 block text-xs">Open view<select className="mt-1 w-full rounded border border-line bg-canvas p-2" value={tab} onChange={e=>setTab(e.target.value as LabTab)}>{workspace.views.map(view=><option value={view} key={view}>{viewNames[view]??view}</option>)}</select></label></details> :
       <nav aria-label={workspace.label+" views"} className="flex flex-wrap gap-2">
         {workspace.views.map(view=><button key={view} aria-current={tab===view?"page":undefined} onClick={()=>setTab(view)} className={`rounded-lg border px-3 py-2 text-xs ${tab===view?"border-accent font-bold text-ink":"border-line text-muted"}`}>{viewNames[view]??view}</button>)}
-      </nav>}    {workspace.label!=="Market" && tab!=="Real Trades" && <section className="grid gap-3 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2"><label className="text-xs text-muted">Working strategy version<select aria-label="Working strategy version" value={context.strategyVersionId??""} onChange={e=>{const v=versions.find((v:any)=>v.id===e.target.value);setContext(c=>({...c,strategyId:v?.strategyId??null,strategyVersionId:v?.id??null,experimentId:null,paperRunId:null}));}} className="mt-1 w-full rounded-lg border border-line bg-canvas p-2 text-sm"><option value="">Choose a saved version</option>{versions.map((v:any)=><option key={v.id} value={v.id}>{v.name} · v{v.version}</option>)}</select></label><label className="text-xs text-muted">Working experiment<select value={context.experimentId??""} onChange={e=>{const x=experimentList.find(x=>x.id===e.target.value),v=versions.find((v:any)=>v.id===x?.strategy_version_id);setContext(c=>({...c,experimentId:x?.id??null,strategyVersionId:x?.strategy_version_id??c.strategyVersionId,strategyId:v?.strategyId??c.strategyId,paperRunId:null}));}} className="mt-1 w-full rounded-lg border border-line bg-canvas p-2 text-sm"><option value="">Choose an experiment</option>{experimentList.map(x=><option key={x.id} value={x.id}>{x.protocol.name} · {x.protocol.executionSource??"broker_manual"}</option>)}</select></label></section>}
+      </nav>}    {tab!=="Workshop" && workspace.label!=="Market" && tab!=="Real Trades" && <section className="grid gap-3 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2"><label className="text-xs text-muted">Working strategy version<select aria-label="Working strategy version" value={context.strategyVersionId??""} onChange={e=>{const v=versions.find((v:any)=>v.id===e.target.value);setContext(c=>({...c,strategyId:v?.strategyId??null,strategyVersionId:v?.id??null,experimentId:null,paperRunId:null}));}} className="mt-1 w-full rounded-lg border border-line bg-canvas p-2 text-sm"><option value="">Choose a saved version</option>{versions.map((v:any)=><option key={v.id} value={v.id}>{v.name} · v{v.version}</option>)}</select></label><label className="text-xs text-muted">Working experiment<select value={context.experimentId??""} onChange={e=>{const x=experimentList.find(x=>x.id===e.target.value),v=versions.find((v:any)=>v.id===x?.strategy_version_id);setContext(c=>({...c,experimentId:x?.id??null,strategyVersionId:x?.strategy_version_id??c.strategyVersionId,strategyId:v?.strategyId??c.strategyId,paperRunId:null}));}} className="mt-1 w-full rounded-lg border border-line bg-canvas p-2 text-sm"><option value="">Choose an experiment</option>{experimentList.map(x=><option key={x.id} value={x.id}>{x.protocol.name} · {x.protocol.executionSource??"broker_manual"}</option>)}</select></label></section>}
     {tab==="Charts & Analysis" && <section aria-label="Current market context" className="grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3">{[["GOLD · hourly structure",snapshot?.xmHourly?.regime],["Wyckoff phase",snapshot?.xmHourly ? snapshot?.volume?.phase?.candidate : undefined],["Level tracker",snapshot?.xmHourly?.step ? snapshot.xmHourly.step.stage+" · "+snapshot.xmHourly.step.level : undefined]].map(([label,value])=><div key={label} className="bg-surface px-4 py-3"><p className="text-xs text-muted">{label}</p><p className="mt-1 text-sm font-semibold">{value || "Awaiting XM evidence"}</p></div>)}</section>}
     <div className="space-y-4"><div className="min-w-0 space-y-4">
     {(tab==="Strategy"||tab==="Implementation")&&<StrategyWorkspace strategies={strategies?.strategies??[]} versionId={context.strategyVersionId} implementation={tab==="Implementation"} onSaved={refreshRecords}/>}
@@ -176,3 +178,4 @@ function ConnectorCard({ item, onDone }: { item: AnyMap; onDone: () => Promise<v
   const statusLabel = publicActive ? "active · no setup required" : connected ? "connected" : "not connected";
   return <article className="rounded-2xl border border-line bg-surface p-5"><div className="flex items-start justify-between"><Cable size={19} className="text-accent"/><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${publicActive || connected ? "bg-emerald-500/10 text-emerald-500" : "bg-surface-subtle text-muted"}`}>{statusLabel}</span></div><h2 className="mt-4 font-bold">{item.name}</h2><p className="mt-2 min-h-12 text-xs leading-5 text-muted">{item.note}</p>{item.auth !== "none" ? <><input type="password" value={secret} onChange={e => setSecret(e.target.value)} placeholder={item.profile?.masked_secret ?? (tradingView ? "Create a dedicated 16+ character secret" : "API key")} className="mt-3 w-full rounded-lg border border-line bg-canvas p-2.5 text-xs"/>{tradingView && <p className="mt-1 text-[10px] text-muted">Use a new webhook-only secret—not your TradingView password.</p>}<div className="mt-3 flex gap-2"><button onClick={() => act("test")} disabled={busy} className="flex-1 rounded-lg border border-line py-2 text-xs font-bold">Test</button><button onClick={() => act("save")} disabled={busy} className="flex-1 rounded-lg bg-accent py-2 text-xs font-bold text-white">Save</button></div></> : <p className="mt-3 rounded-lg bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-600">Public server source. No API key or connect action is needed.</p>}{tradingView && item.webhookUrl && <div className="mt-3 rounded-lg bg-surface-subtle p-3"><p className="text-[10px] font-bold uppercase text-muted">Webhook URL</p><button onClick={() => void navigator.clipboard.writeText(item.webhookUrl)} className="mt-1 break-all text-left text-[11px] font-semibold text-accent">{item.webhookUrl}</button><p className="mt-3 text-[10px] font-bold uppercase text-muted">Alert message template</p><button onClick={() => void navigator.clipboard.writeText('{"secret":"YOUR_DEDICATED_SECRET","alert_id":"{{time}}-{{ticker}}-{{interval}}","symbol":"{{ticker}}","timeframe":"{{interval}}","price":"{{close}}","action":"watch"}')} className="mt-1 text-left text-[10px] leading-4 text-muted">Click to copy the JSON template. Replace YOUR_DEDICATED_SECRET with the webhook-only secret you saved.</button></div>}{result && <p className="mt-2 text-[11px] text-muted">{result}</p>}</article>;
 }
+
