@@ -34,7 +34,7 @@ export function evaluate(f:Frames){
    const breach=post.find(b=>b.low<=s.low),trigger=post.find(b=>b.close>s.high);
    if(breach||trigger&&trigger.time!==last.time||!trigger&&end!==close)continue;
    const phase=trigger?'Confirmed':'Developing';
-   events.push({id:[sweep?'sweep':'retest','v1',s.time,phase].join('-'),rule,phase,level,low,high,trigger:s.high,stop:s.low,price:last.close,time:end,expires:close+1200,setup:s.time,ticks:last.volume});
+   events.push({id:[sweep?'sweep':'retest','v1',s.time,phase].join('-'),rule,phase,level,low,high,trigger:s.high,stop:s.low,price:last.close,time:end,expires:trigger?end+300:close+900,setup:s.time,ticks:last.volume});
   }
  }
  return events;
@@ -54,4 +54,23 @@ export function experiment(rows:Bar[]){
   }
   return {filter,count,wins,average:count?total/count:null,drawdown};
  });
+}
+
+export function calendarState(calendar:any,now:number){
+ const age=now-Date.parse(calendar?.asOf);
+ const events:{name:string;utc:string;symbol:string;source:string}[]=Array.isArray(calendar?.events)?calendar.events:[];
+ const gold=events.filter(e=>e.symbol==="GOLD"&&Number.isFinite(Date.parse(e.utc))).sort((a,b)=>Date.parse(a.utc)-Date.parse(b.utc));
+ const fresh=age>=0&&age<25*60000&&gold.length>0&&!calendar.unavailable?.length;
+ const block=gold.find(e=>Math.abs(Date.parse(e.utc)-now)<=15*60000);
+ return {fresh,block,next:gold.find(e=>Date.parse(e.utc)>now)};
+}
+
+export function rangeReading(f:Frames){
+ const prior=f.H4.slice(-21,-1),b=f.H4.at(-1)!, {high,low,bias}=context(prior);
+ const expansion=b.volume>prior.reduce((s,c)=>s+c.volume,0)/20;
+ if(b.low<low&&b.high>high)return "Both edges broke. A single Wyckoff phase is unresolved.";
+ if(b.low<low&&b.close>low)return "Possible spring. A retest and recovery are still needed. A failed retest would weaken the accumulation case.";
+ if(b.high>high&&b.close<high)return "Possible upthrust. A return above the high would challenge the distribution case.";
+ if(b.close>high||b.close<low)return "H4 closed outside the range "+(expansion?"on elevated tick activity.":"without elevated tick activity.")+" Check whether the move holds.";
+ return bias==="Range"?"Possible phase B. Accumulation and distribution are both plausible. Neither edge has confirmed a break.":"No clear range phase. The preceding H4 structure is "+bias.toLowerCase()+".";
 }

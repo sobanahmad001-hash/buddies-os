@@ -43,10 +43,10 @@ export async function PUT(req: NextRequest) {
   if (!parsed.success || parsed.data.observedMs > Date.now()+30000 || parsed.data.observedMs < Date.now()-120000)
     return reply({error:"Invalid or expired MT5 snapshot"},400);
   const {observedMs,bars} = parsed.data;
-  const {error} = await table().update({bars, observed_ms:observedMs, received_at:new Date().toISOString()})
-    .eq("user_id",lookup.data.user_id).eq("token_hash",digest).lt("observed_ms",observedMs);
+  const {error,data:written} = await table().update({bars, observed_ms:observedMs, received_at:new Date().toISOString()})
+    .eq("user_id",lookup.data.user_id).eq("token_hash",digest).lt("observed_ms",observedMs).select("user_id").maybeSingle();
   if(error)return reply({error:"Snapshot write failed"},503);
-  const gold=parsed.data.frames?await ingest(lookup.data.user_id,parsed.data.frames,observedMs):false;
+  const gold=written&&parsed.data.frames?await ingest(lookup.data.user_id,parsed.data.frames,observedMs):false;
   return reply({ok:true,gold});
 }
 export async function GET() {

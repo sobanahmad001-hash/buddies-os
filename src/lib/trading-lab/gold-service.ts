@@ -1,6 +1,6 @@
 import 'server-only';
 import {createAdminClient} from '@/lib/supabase/admin';
-import {evaluate,valid,type Frames} from './gold';
+import {calendarState,evaluate,valid,type Frames} from './gold';
 import {sign} from 'node:crypto';
 
 export async function headlines(){
@@ -43,11 +43,16 @@ export async function ingest(uid:string,frames:Frames,ms:number){
   const news=await headlines();
   if(news.length)await table.update({news,news_at:new Date().toISOString()}).eq('user_id',uid);
  }
- for(const evidence of evaluate(frames)){
+ const candidates=evaluate(frames);
+ if(!candidates.length||!data.settings?.active?.length)return true;
+ const {data:calendar,error}=await db.from('trading_xm_calendar').select('snapshot').eq('user_id',uid).maybeSingle();
+ const schedule=calendarState(calendar?.snapshot,Date.now());
+ if(error||schedule.block||(!schedule.fresh&&data.settings.requireCalendar!==false))return true;
+ for(const evidence of candidates){
   const cfg=data.settings;
   if(!cfg?.active?.includes(evidence.rule)||cfg.pauseUntil>Date.now()||Date.now()/1000-evidence.time>120)continue;
   const events=db.from('trading_gold_events');
-  const {error}=await events.insert({user_id:uid,id:evidence.id,evidence,delivery:'In app'});
+  const {error}=await events.insert({user_id:uid,id:evidence.id,evidence:{...evidence,calendar:schedule.fresh?'Checked':'Unverified'},delivery:'In app'});
   if(error?.code==='23505')continue;
   if(error)throw error;
   if(cfg.push){
