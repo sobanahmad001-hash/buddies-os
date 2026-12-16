@@ -13,7 +13,8 @@ function chartTime(value: string): Time {
 }
 
 export default function MarketChart({ candles, levels = [] }: { candles: Candle[]; levels?: {price:number;kind:string;timeframe?:string}[] }) {
-  const [overlays,setOverlays]=useState({ema20:true,ema50:true,rsi:true,volume:true,levels:true});
+  const [overlays,setOverlays]=useState({ema20:true,ema50:true,rsi:true,volume:true,levels:true,fib:false});
+  const [mark,setMark]=useState<number|null>(null);
   const indicators=chartIndicators(candles);
   const host = useRef<HTMLDivElement>(null);
 
@@ -41,6 +42,14 @@ export default function MarketChart({ candles, levels = [] }: { candles: Candle[
       series.setData(indicators[key].map(p=>({time:chartTime(p.time),value:p.value})));
     }
     if(overlays.levels) for(const level of levels.slice(0,8)) if(Number.isFinite(level.price)) price.createPriceLine({price:level.price,color:level.kind==="support"?positive:risk,lineWidth:1,lineStyle:2,axisLabelVisible:true,title:`${level.timeframe??""} ${level.kind}`});
+    if(overlays.fib){
+      const windowBars=candles.slice(-50);
+      const high=Math.max(...windowBars.map(b=>b.high)),low=Math.min(...windowBars.map(b=>b.low));
+      const up=windowBars.findIndex(b=>b.high===high)>windowBars.findIndex(b=>b.low===low);
+      for(const ratio of [0,.382,.5,.618,1])price.createPriceLine({price:up?high-(high-low)*ratio:low+(high-low)*ratio,color:accent,lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"Fib "+(ratio*100).toFixed(1)+"%"});
+    }
+    if(mark!==null)price.createPriceLine({price:mark,color:accent,lineWidth:2,lineStyle:2,axisLabelVisible:true,title:"Marked close"});
+    chart.subscribeClick(e=>{const value=e.seriesData.get(price);if(value&&"close" in value)setMark(value.close)});
     let pane=1;
     if(overlays.volume) {
     const volume = chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "" }, pane);
@@ -55,7 +64,8 @@ export default function MarketChart({ candles, levels = [] }: { candles: Candle[
     }
     chart.timeScale().fitContent();
     return () => chart.remove();
-  }, [candles, overlays, levels]);
+  }, [candles, overlays, levels, mark]);
 
-  return <section><div className="mt-3 flex flex-wrap items-center gap-3 text-xs">{([ ["ema20","EMA 20"],["ema50","EMA 50"],["rsi","RSI 14"],["volume","Reported volume"],["levels","Structure levels"] ] as const).map(([key,label])=><label key={key} className="flex items-center gap-1"><input type="checkbox" checked={overlays[key]} onChange={e=>setOverlays(v=>({...v,[key]:e.target.checked}))}/>{label}</label>)}<span className="text-muted">ATR 14: {indicators.atr14??"Warming up"}</span></div>{!candles.length&&<p className="mt-3 text-sm text-muted">No chart data available.</p>}<div ref={host} className="mt-4 min-h-[430px] w-full overflow-hidden rounded-xl border border-line bg-canvas" aria-label="Candlestick chart with EMA overlays, RSI, reported volume and structure levels" /><p className="mt-2 text-xs text-muted">Indicators use the displayed candles. EMA starts after its warm-up period; RSI uses Wilder smoothing. Volume is provider-reported and may be absent; spot volume is not consolidated exchange volume. Structure lines are a current-context overlay, not historical signals.</p></section>;
+  return <section><div className="mt-3 flex flex-wrap items-center gap-3 text-xs">{([ ["ema20","EMA 20"],["ema50","EMA 50"],["rsi","RSI 14"],["volume","Reported volume"],["levels","Structure levels"],["fib","Fibonacci · last 50 bars"] ] as const).map(([key,label])=><label key={key} className="flex items-center gap-1"><input type="checkbox" checked={overlays[key]} onChange={e=>setOverlays(v=>({...v,[key]:e.target.checked}))}/>{label}</label>)}<button onClick={()=>setMark(null)} className="text-accent">{mark===null?"Tap candle to mark close":"Clear mark · "+mark.toFixed(2)}</button><span className="text-muted">ATR 14: {indicators.atr14??"Warming up"}</span></div>{!candles.length&&<p className="mt-3 text-sm text-muted">No chart data available.</p>}<div ref={host} className="mt-4 min-h-[430px] w-full overflow-hidden rounded-xl border border-line bg-canvas" aria-label="Candlestick chart with EMA overlays, RSI, reported volume and structure levels" /><p className="mt-2 text-xs text-muted">Indicators use the displayed candles. EMA starts after its warm-up period; RSI uses Wilder smoothing. Volume is provider-reported and may be absent; spot volume is not consolidated exchange volume. Structure lines are a current-context overlay, not historical signals.</p></section>;
 }
+

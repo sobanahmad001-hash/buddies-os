@@ -1,3 +1,4 @@
+import {ingest} from "@/lib/trading-lab/gold-service";
 import { createHash, randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -13,6 +14,7 @@ const bar = z.object({
   low: z.number().positive(), close: z.number().positive(), volume: z.number().int().nonnegative(),
 }).strict().refine(b => b.low <= Math.min(b.open, b.close) && b.high >= Math.max(b.open, b.close));
 const packet = z.object({
+  frames:z.object({D1:z.array(bar).min(24).max(180),H4:z.array(bar).min(24).max(180),H1:z.array(bar).min(24).max(180),M15:z.array(bar).min(24).max(180),M5:z.array(bar).min(24).max(2400)}).strict().optional(),
   observedMs: z.number().int().positive(),
   bars: z.array(bar).min(21).max(501).refine(rows => rows.every((b,i) => !i || b.time > rows[i-1].time)),
 }).strict();
@@ -36,14 +38,16 @@ export async function PUT(req: NextRequest) {
   if (lookup.error) return reply({error:"MT5 storage unavailable"},503);
   if (!lookup.data) return reply({error:"Invalid sender token"},401);
   const size = Number(req.headers.get("content-length"));
-  if (!size || size > 150000) return reply({error:"Invalid packet size"},413);
+  if (!size || size > 650000) return reply({error:"Invalid packet size"},413);
   const parsed = packet.safeParse(await req.json().catch(()=>null));
   if (!parsed.success || parsed.data.observedMs > Date.now()+30000 || parsed.data.observedMs < Date.now()-120000)
     return reply({error:"Invalid or expired MT5 snapshot"},400);
   const {observedMs,bars} = parsed.data;
-  const {error} = await table().update({bars, observed_ms:observedMs, received_at:new Date().toISOString()})
-    .eq("user_id",lookup.data.user_id).eq("token_hash",digest).lt("observed_ms",observedMs);
-  return error ? reply({error:"Snapshot write failed"},503) : reply({ok:true});
+  const {error,data:written} = await table().update({bars, observed_ms:observedMs, received_at:new Date().toISOString()})
+    .eq("user_id",lookup.data.user_id).eq("token_hash",digest).lt("observed_ms",observedMs).select("user_id").maybeSingle();
+  if(error)return reply({error:"Snapshot write failed"},503);
+  const gold=written&&parsed.data.frames?await ingest(lookup.data.user_id,parsed.data.frames,observedMs):false;
+  return reply({ok:true,gold});
 }
 export async function GET() {
   const user = await owner();
@@ -56,3 +60,4 @@ export async function GET() {
   const closed = rows.slice(0,-1).map(b=>({...b,time:new Date(b.time*1000).toISOString().slice(0,19)}));
   return reply({receivedAt:data.received_at,current:rows.at(-1),lastClosed:closed.at(-1),analysis:volumePillar(closed).summary});
 }
+
