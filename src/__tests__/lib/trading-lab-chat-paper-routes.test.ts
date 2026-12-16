@@ -1,10 +1,12 @@
+import * as liveChat from "@/app/api/trading-lab/chat/route";
+import * as liveActions from "@/app/api/trading-lab/chat/actions/route";
 import {NextRequest} from "next/server";
 import {createClient} from "@/lib/supabase/server";
 import {callAIProvider} from "@/lib/ai/providers";
 import {executePaperCommand} from "@/lib/trading-lab/paper-service";
-import {POST as chatPost} from "@/app/api/trading-lab/chat/route";
+import {POST as chatPost} from "@/app/api/trading-lab/chat/inactive";
 import {POST as paperPost} from "@/app/api/trading-lab/paper/route";
-import {POST as actionPost} from "@/app/api/trading-lab/chat/actions/route";
+import {POST as actionPost} from "@/app/api/trading-lab/chat/actions/inactive";
 jest.mock("@/lib/supabase/server",()=>({createClient:jest.fn()}));
 jest.mock("@/lib/ai/config",()=>({resolveAISelection:()=>({provider:"openai",model:"test-model"})}));
 jest.mock("@/lib/ai/providers",()=>({callAIProvider:jest.fn(),describeAIError:(e:Error)=>({message:e.message})}));
@@ -25,3 +27,12 @@ test("provider failure leaves a recoverable saved conversation and no executable
 test("paper endpoint rejects client-authored fill/state and owner overrides",async()=>{setup();const r=await paperPost(req({action:"close",requestId,runId:sessionId,expectedRevision:0,reason:"Close",userId:"other",state:{balance:100000},fillPrice:200}));expect(r.status).toBe(400);expect(executePaperCommand).not.toHaveBeenCalled();});
 test("paper commands bind service execution to the authenticated owner",async()=>{setup();(executePaperCommand as jest.Mock).mockResolvedValue({run:{id:sessionId,status:"stopping"}});const input={action:"stop",requestId,runId:sessionId,expectedRevision:3,reason:"End this run"};const r=await paperPost(req(input));expect(r.status).toBe(200);expect(executePaperCommand).toHaveBeenCalledWith(userId,input);});
 test("approval accepts a saved proposal identity, never a replacement action",async()=>{const db=setup();expect((await actionPost(req({sessionId,requestId,expectedRevision:2,approved:true,action:{kind:"paper",input:{action:"start"}}}))).status).toBe(400);expect(db.rpc).not.toHaveBeenCalled();});
+
+test("disabled chat endpoints short-circuit before Supabase and AI",async()=>{
+  jest.clearAllMocks();
+  for(const handler of [liveChat.GET,liveChat.PATCH,liveChat.POST,liveActions.POST]){
+    expect((await handler()).status).toBe(410);
+  }
+  expect(createClient).not.toHaveBeenCalled();
+  expect(callAIProvider).not.toHaveBeenCalled();
+});
