@@ -1,7 +1,9 @@
 "use client";
 import {useState,useEffect,useRef,useMemo} from "react";
 import {Activity,ArrowUpRight,RefreshCw} from "lucide-react";
-import {calendarState,rangeReading,context,periods,rules,valid,type Frames} from "@/lib/trading-lab/gold";
+import {calendarState,rangeReading,context,periods,rules,type Frames} from "@/lib/trading-lab/gold";
+import ResearchReview from "./ResearchReview";
+import {isCurrent} from "@/lib/trading-lab/research-review";
 import MarketChart from "./MarketChart";
 import PhonePush from "./PhonePush";
 
@@ -62,7 +64,7 @@ export default function GoldDesk({snapshot,open,onSaved}:{snapshot:any;onSaved:(
  }
  const f:Frames|undefined=desk?.frames;
  const cfg=desk?.settings??{},active:string[]=cfg.active??[],paused=cfg.pauseUntil>time;
- const fresh=!!f&&time-desk.observed_ms<330000&&valid(f,time/1000);
+ const fresh=isCurrent(desk,time);
  const schedule=calendarState(desk?.calendar,time);
  const hold=!!schedule.block||(!schedule.fresh&&cfg.requireCalendar!==false);
  const events:any[]=desk?.events??[];
@@ -108,9 +110,10 @@ export default function GoldDesk({snapshot,open,onSaved}:{snapshot:any;onSaved:(
  <section className={card+" space-y-4"}>
  <p className="text-xs font-bold uppercase tracking-widest text-accent">XAUUSD / {page}</p>
  {["Today","Intelligence","Monitors"].includes(page)&&<Row label="Economic calendar" value={schedule.block?"Blackout":schedule.fresh?"Updated":"Unverified"} detail={schedule.block?schedule.block.name+" · 15-minute buffer either side":!schedule.fresh?"XM calendar stale or incomplete. "+(cfg.requireCalendar!==false?"Alerts paused.":"Calendar safeguard waived."):(schedule.next?schedule.next.name+" · "+stamp(schedule.next.utc):"No upcoming gold event listed")}/>}
+ {desk&&["Today","Review"].includes(page)&&<ResearchReview desk={desk} time={time} refresh={load}/>}
  {page==="Today"&&<>
  <h2 className="text-2xl font-semibold">Your market overview</h2>
- {news[0]&&<button className="w-full rounded-xl bg-surface-subtle p-4 text-left text-sm" onClick={()=>go("Intelligence")}><b>{news[0].source} · {stamp(news[0].date)} ↗</b><p>{news[0].title}</p></button>}
+ {!desk?.cached&&news[0]&&<button className="w-full rounded-xl bg-surface-subtle p-4 text-left text-sm" onClick={()=>go("Intelligence")}><b>{news[0].source} · {stamp(news[0].date)} ↗</b><p>{news[0].title}</p></button>}
  {!fresh&&<p className="text-sm text-muted">Directional readings withheld. You can still research strategies and review the journal.</p>}
  {periods.map(k=>{const c=fresh&&f?context(f[k]):null;return <Row key={k} label={k} value={c?.bias??"Unavailable"} detail={c?"Low "+money(c.low)+" · High "+money(c.high)+" · Close "+money(c.close):"Awaiting current candles"}/>})}
  <p className="text-xs text-muted">Direction compares the first and last five closes within 20 bars. A difference under 15% of the range is neutral. These are observations, not forecasts.</p>

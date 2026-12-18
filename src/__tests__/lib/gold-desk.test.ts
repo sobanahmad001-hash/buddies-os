@@ -31,3 +31,26 @@ test('breakout retest has a distinct key and needs a prior breakout',()=>{
  expect(evaluate(f)[0].id).toContain("retest-v1");
  expect(rangeReading(f)).toBeTruthy();
 });
+import {isCurrent,evidenceFor,compareReview} from "@/lib/trading-lab/research-review";
+test('incomplete or future observations never supply directional evidence',()=>{
+ const ms=now*1000,frames=fixture();
+ expect(isCurrent({observed_ms:ms+1,frames},ms)).toBe(false);
+ expect(evidenceFor({observed_ms:ms,frames},ms+330000).readings).toEqual([]);
+ frames.M5=[];
+ const d=evidenceFor({observed_ms:ms,frames},ms);
+ expect(d.issues).toContain('M5');expect(d.readings).toEqual([]);
+ expect(isCurrent(undefined,ms)).toBe(false);
+});
+test('compare evidence by source URL, flag revisions and withhold missing feeds',()=>{
+ const ms=now*1000,frames=fixture(),item={title:'One',date:ms,source:'ECB',href:'https://www.ecb.europa.eu/a'};
+ const baseline=evidenceFor({observed_ms:ms,frames,news:[item]},ms);
+ expect(baseline.missing).toEqual(['Federal Reserve']);
+ expect(compareReview(baseline,baseline).releases).toEqual([]);
+ frames.H1.at(-1)!.close++;
+ const update=evidenceFor({observed_ms:ms,frames,news:[{...item,title:'Updated'}]},ms);
+ const diff=compareReview(update,baseline);
+ expect(diff.shifts[0].revised).toBe(true);
+ expect(diff.releases[0].kind).toBe('Revised');
+ expect(compareReview(evidenceFor({news:[item],cached:true},ms)).releases).toHaveLength(0);
+ expect(compareReview(evidenceFor({},ms),baseline).comparable).toBe(false);
+});
